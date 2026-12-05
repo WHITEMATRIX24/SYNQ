@@ -79,6 +79,16 @@ const activePeople = () =>
     .eq('active', true).in('role', ['lead', 'employee', 'intern']).order('name').range(a, b) as unknown as Res<Person>);
 const allTeams = () => all<Team>((a, b) => db().from('teams').select('id, name, division, lead_id').order('name').range(a, b) as unknown as Res<Team>);
 
+/** The CEO's rating queue: active team leads' unrated tasks from the last two weeks, newest day first. */
+export async function leadsToRate(today: string) {
+  const leads = await all<{ id: string; name: string }>((a, b) =>
+    db().from('profiles').select('id, name').eq('active', true).eq('role', 'lead').range(a, b) as unknown as Res<{ id: string; name: string }>);
+  const name = new Map(leads.map((l) => [l.id, l.name]));
+  const tasks = await tasksFor([...name.keys()], addDays(today, -13), today);
+  return tasks.filter((t) => t.rating == null).sort((a, b) => b.date.localeCompare(a.date) || a.id - b.id)
+    .map((task) => ({ task, who: name.get(task.user_id) ?? '' }));
+}
+
 export async function teamMembers(teamId: number) {
   return all<Person>((a, b) => db().from('profiles').select('id, name, username, role, division, team_id, avatar_url')
     .eq('team_id', teamId).in('role', ['employee', 'intern']).eq('active', true).order('name').range(a, b) as unknown as Res<Person>);

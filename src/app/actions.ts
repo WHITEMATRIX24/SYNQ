@@ -22,9 +22,11 @@ async function isLeadOf(actor: Profile, target: Profile | null) {
   if (actor.role !== 'lead' || !target || !isMemberRole(target.role) || target.team_id == null) return false;
   return (await leadTeam(actor.id))?.id === target.team_id;
 }
-/** Who may rate, comment on or remove someone's task: the super admin for anyone, a lead for their own team's employees. Nobody grades themselves. */
+/** Who may rate and comment on someone's task: the super admin for anyone, the CEO for team leads, a lead for their own team's
+ *  employees. Removing tasks stays with the super admin and leads (deleteTask never admits the CEO). Nobody grades themselves. */
 async function canGrade(actor: Profile, target: Profile | null) {
   if (!target || target.role === 'superadmin' || target.id === actor.id) return false;
+  if (actor.role === 'admin') return target.role === 'lead';
   return actor.role === 'superadmin' || isLeadOf(actor, target);
 }
 async function me(...roles: Role[]) {
@@ -111,11 +113,11 @@ async function loadTask(id: number) {
 }
 
 export async function rateTask(id: number, rating: number | null): Promise<ActionResult> {
-  const m = await me('lead', 'superadmin');
+  const m = await me('lead', 'admin', 'superadmin');
   const t = await loadTask(id);
   if (!m || !t) return fail('Task not found.');
   const target = await profileById(t.user_id);
-  if (!(await canGrade(m, target))) return fail('Only their team lead or the super admin can rate this task.');
+  if (!(await canGrade(m, target))) return fail(target?.role === 'lead' ? 'Only the CEO or the super admin can rate a team lead.' : 'Only their team lead or the super admin can rate this task.');
   if (rating !== null && !(Number.isInteger(rating) && rating >= 1 && rating <= 5)) return fail('Rating must be 1 to 5 stars.');
   const { error } = await db().from('tasks').update({ rating, rated_by: m.id, rated_at: new Date().toISOString() }).eq('id', t.id);
   if (error) return fail(error.message);
@@ -125,10 +127,10 @@ export async function rateTask(id: number, rating: number | null): Promise<Actio
 }
 
 export async function noteTask(id: number, feedback: string): Promise<ActionResult> {
-  const m = await me('lead', 'superadmin');
+  const m = await me('lead', 'admin', 'superadmin');
   const t = await loadTask(id);
   if (!m || !t) return fail('Task not found.');
-  if (!(await canGrade(m, await profileById(t.user_id)))) return fail('Only their team lead or the super admin can add notes.');
+  if (!(await canGrade(m, await profileById(t.user_id)))) return fail('You can’t add notes to this task.');
   const text = str(feedback);
   if (text.length > 1000) return fail('Keep the note under 1000 characters.');
   const { error } = await db().from('tasks').update({ feedback: text || null, rated_by: m.id }).eq('id', t.id);

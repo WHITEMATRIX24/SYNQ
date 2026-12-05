@@ -7,11 +7,12 @@ import { Avatar, DivisionBadge, Icon, PageHead, Segmented, Sparkline, Stars, Sta
 export const RANGES = { Week: 7, Month: 30, Quarter: 90 } as const;
 export const pickRange = (v: unknown) => (Object.entries(RANGES).find(([, n]) => String(n) === v)?.[0] ?? 'Month') as keyof typeof RANGES;
 
-/** graderId: set when the viewer may rate this person (their team lead, or the super admin) — tasks then get stars, notes and delete.
+/** graderId: set when the viewer may rate this person (their team lead, the CEO for a lead, or the super admin) — tasks then get
+ *  stars and notes, plus delete unless noDelete (the CEO rates leads but doesn't remove their work).
  *  reactorId: set when the viewer is the CEO or super admin — tasks then get like / dislike. */
-export function HistoryView({ h, today, tz, range, basePath, title, graderId, reactorId, back, children }: {
+export function HistoryView({ h, today, tz, range, basePath, title, graderId, reactorId, noDelete = false, back, children }: {
   back?: { href: string; label: string };
-  h: History; today: string; tz: string; range: keyof typeof RANGES; basePath: string; title: string; graderId?: string; reactorId?: string; children?: React.ReactNode;
+  h: History; today: string; tz: string; range: keyof typeof RANGES; basePath: string; title: string; graderId?: string; reactorId?: string; noDelete?: boolean; children?: React.ReactNode;
 }) {
   const interactive = graderId ?? reactorId;
   const p = h.person;
@@ -54,7 +55,7 @@ export function HistoryView({ h, today, tz, range, basePath, title, graderId, re
                 </div>
                 {d.tasks.length && interactive ? (
                   <TaskBoard userId={p.id} date={d.date} tasks={d.tasks} mode={graderId ? 'lead' : 'view'} meId={interactive}
-                    canAdd={false} deletable={graderId ? 'all' : 'none'} canReact={!!reactorId} />
+                    canAdd={false} deletable={graderId && !noDelete ? 'all' : 'none'} canReact={!!reactorId} />
                 ) : d.tasks.length ? (
                   <ul className="tasks">
                     {d.tasks.map((t) => (

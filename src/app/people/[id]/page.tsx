@@ -26,11 +26,13 @@ export default async function PersonPage({ params, searchParams }: PageProps<'/p
   const ceo = me.role === 'admin' || me.role === 'superadmin';
   // The CEO can message any worker; a lead only reaches this page for their own members (checked above).
   const reachable = (ceo || me.role === 'lead') && h.person.active && isWorkerRole(h.person.role);
+  // Leads rate their members, the CEO rates the leads, the super admin rates anyone.
+  const grades = me.role === 'superadmin' || me.role === 'lead' || (me.role === 'admin' && h.person.role === 'lead');
   const sent = reachable ? await messagesTo(h.person.id, me.role === 'lead' ? me.id : undefined) : [];
   return (
     <Shell me={me} active={active}>
       <HistoryView h={h} today={today} tz={tz} range={range} basePath={`/people/${id}`} title={h.person.name}
-        graderId={me.role === 'superadmin' || me.role === 'lead' ? me.id : undefined} reactorId={ceo ? me.id : undefined}
+        graderId={grades ? me.id : undefined} noDelete={me.role === 'admin'} reactorId={ceo ? me.id : undefined}
         back={{ href: active, label: me.role === 'lead' ? 'My team' : me.role === 'admin' ? 'People & ratings' : 'People' }}>
         {reachable && (
           <div className="grid-msg">

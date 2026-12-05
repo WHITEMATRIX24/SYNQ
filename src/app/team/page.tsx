@@ -124,7 +124,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
         <DayChecklist items={[
           { label: 'Punch in', done: !!cur, hint: cur ? 'You are on the timeline' : 'Tap Punch in at the top' },
           { label: 'Rate your team', done: tasks.some((t) => t.user_id !== me.id) && unrated === 0, hint: unrated ? `${plural(unrated, 'task')} waiting for stars` : 'Stars appear on each member card' },
-          { label: 'Log your own work', done: tasksOf(me.id).length > 0, hint: 'Bottom card · rated by the super admin' },
+          { label: 'Log your own work', done: tasksOf(me.id).length > 0, hint: 'Bottom card · the CEO rates these' },
           { label: 'Punch out', done: !!cur?.punch_out, hint: 'Tap it again when you leave' },
         ]} />
       )}

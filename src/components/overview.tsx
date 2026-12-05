@@ -5,7 +5,7 @@ import { divisionName, divisionShort, fmtDateShort, firstName, plural } from '@/
 import type { Profile } from '@/lib/types';
 import { Avatar, AvatarStack, Bars, DivisionBadge, Icon, PageHead, Progress, RoleChip, RoleGuide, Segmented, Sparkline, Stars, Stat, Timeline, rating, withQuery } from './views';
 
-export function OverviewView({ ov, today, tz, basePath, title, viewer }: { ov: Overview; today: string; tz: string; basePath: string; title: string; viewer: Profile }) {
+export function OverviewView({ ov, today, tz, basePath, title, viewer, children }: { ov: Overview; today: string; tz: string; basePath: string; title: string; viewer: Profile; children?: React.ReactNode }) {
   const isToday = ov.date === today;
   const t = ov.totals;
   const person = (id: string) => `/people/${id}`;
@@ -72,6 +72,7 @@ export function OverviewView({ ov, today, tz, basePath, title, viewer }: { ov: O
         </div>
         <Timeline rows={rows} tz={tz} isToday={isToday} />
       </section>
+      {children}
 
       <div className="grid3">
         <section className="card">

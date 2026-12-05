@@ -386,7 +386,7 @@ const GUIDE: Record<Role, string[]> = {
     'Tap Punch out when you leave. My history shows every past day, your hours and ratings.',
   ],
   lead: [
-    'Punch in and out like everyone else — the timeline shows who is in right now.',
+    'Punch in and out like everyone else — the timeline shows who is in right now. The CEO rates your own tasks.',
     '“To rate” collects every unrated task from the last two weeks in one list: give stars and notes without changing days.',
     '“This week” shows each member’s attendance, hours, tasks and rating at a glance. Tap a name for their full history.',
     'Send a to-do or note to the whole team, or to one person from their page. It pops up on their dashboard.',
@@ -395,6 +395,7 @@ const GUIDE: Record<Role, string[]> = {
   admin: [
     'Overview shows who is in, hours, tasks and ratings for any day — filter by Tech or BD.',
     'Open anyone to see their history; like 👍 or dislike 👎 any task right there or in the Daily report.',
+    'Rate your team leads: “Leads to rate” on Overview lists their unrated tasks — give 1 to 5 stars and a note. Leads rate everyone else.',
     'On a person’s page, send a To-do (“Daniel, complete this”) or a Note — it pops up on their dashboard and you see when it is seen and done.',
     'Daily report has exact punch times, every task, star and comment, with CSV export and print.',
   ],
