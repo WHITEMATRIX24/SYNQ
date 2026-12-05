@@ -1,0 +1,104 @@
+# Synq — daily tracker
+
+Attendance (one-tap punch in/out), daily tasks and star ratings for Synq.
+Next.js 16 (App Router) + Supabase (Postgres + Auth). Black & white theme with dark mode.
+
+## Who sees what
+
+| Role | Signs in at | Can |
+|---|---|---|
+| Super admin | `/admin` | Everything: create people and teams, pick leads, assign members, reset passwords and pictures, rate / react to / message anyone, activity log |
+| Admin (CEO) | `/login` | See everyone: live attendance, tasks, star ratings, history, CSV export. Like / dislike any task, and send any person a to-do or note that pops up on their dashboard |
+| Team lead | `/login` | Punch in/out; log and rate each member's tasks 1–5 stars (with notes); a **To rate** queue of every unrated task from the last 14 days; a **This week** summary per member; send to-dos and notes to one member or the whole team; download the team CSV; log own work |
+| Employee | `/login` | Punch in/out; add today's tasks; see their ratings, CEO reactions and to-dos, and history |
+| Intern | `/intern` | The same portal as employees, with an Intern badge. Rated by their team lead |
+
+### Divisions: Tech and Business Development (BD)
+
+Every team lead, employee and team belongs to one division. When the super admin adds a lead or employee they must pick **Tech** or **Business Development**; teams are created inside a division and only accept a lead and members from it (the database enforces this too). The CEO and super admin see both. Dashboards, the people list, the daily report and the CSV can all be filtered to All / Tech / BD.
+
+### Daily report
+
+`/report` (CEO and super admin): for any day, every person grouped by division → team, with exact punch-in and punch-out times (to the second), hours worked, absentees, each task with its stars and the lead's comment, and the day's average. Printable, with a one-day CSV.
+
+Punch times are stamped by the database (`now()`) inside the `punch()` function. Nobody can type or edit a time.
+"Today" is the company day in **Asia/Kolkata** — change `company_tz()` in the migration if you need another zone.
+
+## Set up Supabase (one time)
+
+1. Create a Supabase project.
+2. **Run the schema**: open SQL Editor and run each file in `supabase/migrations/` **in order**, one at a time:
+   `20261205000000_init.sql`, then `20261206000000_ceo_feedback.sql`, then `20261207000000_interns_avatars.sql`
+   (the last one also creates the public `avatars` storage bucket).
+   (Or with the CLI: `npx supabase link --project-ref <ref>` then `npx supabase db push`.)
+3. **Auth settings** (Authentication → Sign In / Providers → Email): keep Email enabled. Turn **off** "Allow new users to sign up" — accounts are only created by the super admin. Email confirmation doesn't matter (accounts are created pre-confirmed).
+4. **Keys**: `.env.local` already has this project's URL and publishable key. Add the **secret key** (Project Settings → API Keys → Secret keys, `sb_secret_…`) to `SUPABASE_SECRET_KEY=`.
+5. **Create the super admin**:
+   ```bash
+   node --env-file=.env.local scripts/create-superadmin.mjs
+   ```
+   Running it again with the same username resets that password.
+
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:3000/admin, sign in as the super admin, then:
+1. **People → Add person**: add the CEO (role Admin (CEO)), then Tech and BD leads and employees — each asks which division. Share each username + password privately.
+2. **Teams**: under Tech and under Business Development, create teams, pick each lead, add employees.
+
+Everyone else signs in at http://localhost:3000/login — interns at http://localhost:3000/intern.
+
+## Running on the free Supabase plan
+
+Synq is built to run comfortably on Supabase **Free**:
+
+| Free limit | How Synq stays inside it |
+|---|---|
+| 500 MB database | A year of daily use for ~100 people is a few MB (attendance, tasks and messages are small rows). |
+| 1 GB file storage, 5 GB transfer / month | Profile pictures are ~15 KB WebP, cached by browsers for a year. Nothing else is stored. |
+| Built-in email: only a few per hour | Synq sends no emails — accounts are created already confirmed, sign-in is username + password. |
+| Realtime / Edge Functions quotas | Not used. CEO pop-ups are a light check every 30 s, only while the tab is visible. |
+| **Project pauses after 7 days with no activity** | Daily use keeps it awake. For long holidays, point a free uptime monitor (e.g. UptimeRobot or cron-job.org) at `https://YOUR-DOMAIN/api/health` once a day. It returns `{"ok":true}` and reveals no data. |
+| **No downloadable backups** | Super admin → Activity → **Download backup** saves every table as JSON. Do it weekly and keep the files somewhere safe. |
+
+If a paused project is opened, restore it from the Supabase dashboard (Project → Restore); no data is lost.
+
+Hosting is free too: any free Node host works. Note Vercel's free **Hobby** plan is for personal, non-commercial use — for company use, check the host's terms or use a plan that allows it.
+
+## Security model
+
+- Row Level Security is **on** for every table with **no policies**, so the browser key can read or write nothing directly.
+- All reads/writes run on the Next.js server with the secret key, after a role check in `src/app/actions.ts` / each page.
+- The only thing a signed-in user's own token can do is call `punch('in'|'out')`.
+
+## Deploy to production
+
+1. Push the project to a private GitHub repository (`.env.local` is git-ignored — never commit it).
+2. On **Vercel**: New Project → import the repo. Framework is detected as Next.js.
+3. Add the three environment variables (Production and Preview): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`.
+4. Deploy. Then in Supabase → Authentication → URL Configuration, set **Site URL** to your production domain.
+5. Pick the Vercel function region closest to your Supabase project's region (Project Settings → Functions → Region) — every page talks to the database, so this is the biggest speed win.
+6. Before rollout: make sure sign-ups are **off** in Supabase Auth, create the super admin, and test one account per role (super admin, CEO, lead, employee, intern).
+
+Any other Node host works too: set the same env vars, `npm run build`, `npm start`.
+
+### Cloudflare (Workers, via the OpenNext adapter)
+
+Cloudflare runs Next.js apps on **Workers** (its Next.js-on-Pages adapter is deprecated); it lives in the same "Workers & Pages" dashboard. The free plan allows commercial use. Config is already in the repo: `wrangler.jsonc`, `open-next.config.ts`, and the `preview` / `deploy` scripts.
+
+**From GitHub (deploys on every push):**
+1. Cloudflare dashboard → **Workers & Pages → Create → Import a repository** → pick the repo.
+2. Build command: `npx opennextjs-cloudflare build` · Deploy command: `npx opennextjs-cloudflare deploy`.
+3. **Build variables** (needed at build time, they are baked into the browser code): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+4. **Variables and Secrets** on the Worker (runtime): add the same two, plus `SUPABASE_SECRET_KEY` as a **Secret**.
+5. Deploy, then set Supabase → Authentication → URL Configuration → **Site URL** to the `*.workers.dev` address (or your custom domain).
+
+**From this computer instead:** `npx wrangler login`, `npx wrangler secret put SUPABASE_SECRET_KEY`, then `npm run deploy` (the `NEXT_PUBLIC_*` values come from `.env.local` at build time).
+
+Notes: `npm run preview` runs the Cloudflare build locally. The worker is ~1.5 MiB gzipped (free limit 3 MiB). The free plan caps CPU time per request at 10 ms; database waits don't count, but if busy pages ever return error 1102, the $5/month Workers Paid plan lifts the cap. `src/proxy.ts` runs as Node middleware, which OpenNext marks experimental on Cloudflare: it built and ran fine in testing, but if sign-ins ever stop sticking after deploy, that is the first place to look.
+
+Speed notes: pages load their data in parallel, the clock is one database call, avatars are resized to 256 px WebP (~15 KB) in the browser before upload, and the browser never talks to the database directly.

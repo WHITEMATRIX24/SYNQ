@@ -1,0 +1,151 @@
+// Company dashboard shared by the CEO (/dashboard) and the super admin (/admin), laid out like the reference.
+import Link from 'next/link';
+import type { Overview } from '@/lib/data';
+import { divisionName, divisionShort, fmtDateShort, firstName, plural } from '@/lib/format';
+import type { Profile } from '@/lib/types';
+import { Avatar, AvatarStack, Bars, DivisionBadge, Icon, PageHead, Progress, RoleChip, RoleGuide, Segmented, Sparkline, Stars, Stat, Timeline, rating, withQuery } from './views';
+
+export function OverviewView({ ov, today, tz, basePath, title, viewer }: { ov: Overview; today: string; tz: string; basePath: string; title: string; viewer: Profile }) {
+  const isToday = ov.date === today;
+  const t = ov.totals;
+  const person = (id: string) => `/people/${id}`;
+  const top = [...ov.everyone].filter((p) => p.avg30 != null).sort((a, b) => b.avg30! - a.avg30!)[0];
+  const topTeam = top && ov.teams.find((x) => x.lead?.id === top.id || x.members.some((m) => m.id === top.id));
+  const absent = ov.everyone.filter((p) => !p.attendance);
+  // eslint-disable-next-line react-hooks/purity -- server component, rendered once per request
+  const noPunchOut = ov.everyone.filter((p) => p.attendance && !p.attendance.punch_out && (!isToday || Date.now() - Date.parse(p.attendance.punch_in) > 16 * 36e5));
+  const unratedToday = ov.everyone.filter((p) => (p.role === 'employee' || p.role === 'intern') && p.tasks > p.rated);
+  const attention = [
+    absent.length && { icon: 'user', text: `${plural(absent.length, 'person')} not punched in`, sub: absent.slice(0, 3).map((p) => firstName(p.name)).join(', ') + (absent.length > 3 ? '…' : '') },
+    noPunchOut.length && { icon: 'clock', text: `${plural(noPunchOut.length, 'missed punch-out')}`, sub: noPunchOut.map((p) => firstName(p.name)).join(', ') },
+    unratedToday.length && { icon: 'star', text: `${plural(unratedToday.reduce((s, p) => s + p.tasks - p.rated, 0), 'task')} waiting for a rating`, sub: isToday ? 'Today' : fmtDateShort(ov.date) },
+    ov.unratedOld && { icon: 'history', text: `${plural(ov.unratedOld, 'older task')} never rated`, sub: 'Last 30 days' },
+    ov.unassigned.length && { icon: 'team', text: `${plural(ov.unassigned.length, 'person')} without a team`, sub: ov.unassigned.slice(0, 3).map((p) => firstName(p.name)).join(', ') },
+  ].filter(Boolean) as { icon: string; text: string; sub: string }[];
+
+  const rows = [
+    ...ov.teams.flatMap((team) => [...(team.lead ? [team.lead] : []), ...team.members]),
+    ...ov.unassigned,
+  ].map((p) => ({ id: p.id, name: p.name, attendance: p.attendance, href: person(p.id), avatar: p.avatar_url }));
+
+  const div = ov.division;
+  const dateQ = isToday ? null : ov.date;
+  const scopeName = div ? divisionName(div) : 'Company';
+
+  return (
+    <>
+      <PageHead title={title} date={ov.date} today={today} basePath={basePath} keep={{ div }}
+        right={<span className="head-chips">
+          <RoleChip role={viewer.role} division={viewer.division} />
+          <Segmented active={div ? divisionShort(div) : 'All'} items={[
+            { label: 'All', href: withQuery(basePath, { date: dateQ }) },
+            { label: 'Tech', href: withQuery(basePath, { date: dateQ, div: 'tech' }) },
+            { label: 'BD', href: withQuery(basePath, { date: dateQ, div: 'bd' }) },
+          ]} />
+          <span className="chip solid">{t.present}/{t.people} present</span><span className="chip">{t.working} working now</span>
+        </span>} />
+
+      {!div && (
+        <div className="grid-div">
+          {ov.divisions.map((d) => (
+            <Link key={d.division} href={withQuery(basePath, { date: dateQ, div: d.division })} className="card div-card">
+              <div className="card-head">
+                <h2><Icon name={d.division === 'tech' ? 'code' : 'briefcase'} size={18} /> {divisionName(d.division)}</h2>
+                <span className="circle sm"><Icon name="arrow" size={15} /></span>
+              </div>
+              <div className="div-stats">
+                <span><b>{d.present}<small>/{d.people}</small></b><span className="muted">present</span></span>
+                <span><b>{d.tasks}</b><span className="muted">tasks {isToday ? 'today' : 'that day'}</span></span>
+                <span><b>{rating(d.avg30)}</b><span className="muted">30-day ★</span></span>
+                <span><b>{d.teams}</b><span className="muted">{d.teams === 1 ? 'team' : 'teams'}</span></span>
+              </div>
+              <Progress value={d.people ? d.present / d.people : 0} label={`${divisionName(d.division)} present`} />
+            </Link>
+          ))}
+        </div>
+      )}
+
+      <section className="card glass span-all">
+        <div className="card-head">
+          <h2>Attendance · {scopeName}</h2>
+          <span className="muted">{isToday ? 'Live, from punch-in to punch-out' : fmtDateShort(ov.date)}</span>
+        </div>
+        <Timeline rows={rows} tz={tz} isToday={isToday} />
+      </section>
+
+      <div className="grid3">
+        <section className="card">
+          <div className="card-head"><h2>Ratings</h2><span className="muted">Last 30 days</span></div>
+          <div className="big-num">{rating(t.avg30)}<span className="big-unit">/ 5</span></div>
+          <Stars value={t.avg30} size={16} />
+          <Sparkline values={ov.trend.map((d) => d.value)} />
+          <ul className="legend">
+            {ov.teams.map((team) => (
+              <li key={team.id}><span className="legend-dot" /><span>{team.name}</span><b>{rating(team.avg30)}</b></li>
+            ))}
+            {!ov.teams.length && <li className="muted">No teams yet</li>}
+          </ul>
+        </section>
+
+        <section className="card ink orb-card">
+          <div className="card-head"><h2>Top performer</h2><span className="muted">30-day average</span></div>
+          <div className="orb" aria-hidden="true"><i /><i /><i /></div>
+          {top ? (
+            <Link href={person(top.id)} className="orb-foot">
+              <Avatar name={top.name} size={40} src={top.avatar_url} />
+              <span><b>{top.name}</b><span>{topTeam?.name ?? 'No team'} · {rating(top.avg30)} ★</span></span>
+              <span className="circle sm light"><Icon name="arrow" size={16} /></span>
+            </Link>
+          ) : <p className="orb-foot muted">Ratings will appear once leads start rating tasks.</p>}
+        </section>
+
+        <section className="card">
+          <div className="card-head"><h2>Needs attention</h2><span className="muted">{attention.length || 'All clear'}</span></div>
+          {attention.length ? (
+            <ul className="pill-list">
+              {attention.map((a) => (
+                <li key={a.text}><span className="circle xs dark"><Icon name={a.icon} size={14} /></span><span><b>{a.text}</b><span>{a.sub}</span></span></li>
+              ))}
+            </ul>
+          ) : <p className="empty">Everyone is in and every task is rated.</p>}
+        </section>
+      </div>
+
+      <div className="team-head">
+        <h2 className="h-xl">Teams <sup>{ov.teams.length}</sup></h2>
+        <div className="head-stat"><span className="circle sm" aria-hidden="true"><Icon name="users" size={16} /></span><Stat label="Total people" value={t.people} /></div>
+        <div className="head-stat"><span className="circle sm" aria-hidden="true"><Icon name="note" size={16} /></span><Stat label="Tasks logged" value={t.tasks} sub={`${t.rated} rated`} /></div>
+        <div className="head-stat"><span className="circle sm" aria-hidden="true"><Icon name="activity" size={16} /></span><div className="stat"><span className="stat-label">Presence · 14 days</span><Sparkline values={ov.presence.map((d) => d.value)} max={Math.max(1, t.people)} w={160} h={40} fill={false} /></div></div>
+      </div>
+
+      <div className="grid-teams">
+        <section className="card ink teams-panel">
+          {ov.teams.length ? ov.teams.map((team) => {
+            const all = [...(team.lead ? [team.lead] : []), ...team.members];
+            const present = all.filter((p) => p.attendance).length;
+            const tasks = all.reduce((s, p) => s + p.tasks, 0);
+            return (
+              <div key={team.id} className="team-col">
+                <h3>{team.name} <DivisionBadge d={team.division} /></h3>
+                <span className="team-lead">{team.lead ? <>Lead · {team.lead.name}</> : 'No lead yet'}</span>
+                <AvatarStack names={all.map((p) => p.name)} />
+                <span className="team-label">PRESENT</span>
+                <Progress value={all.length ? present / all.length : 0} label={`${team.name} present`} />
+                <span className="team-icons">
+                  <span title="Members"><Icon name="users" size={15} />{all.length}</span>
+                  <span title="Tasks logged"><Icon name="note" size={15} />{tasks}</span>
+                  <span title="30-day rating"><Icon name="star" size={15} />{rating(team.avg30)}</span>
+                </span>
+              </div>
+            );
+          }) : <p className="muted">No {div ? divisionShort(div) + ' ' : ''}teams yet. The super admin creates them under Teams.</p>}
+        </section>
+        <section className="card">
+          <div className="card-head"><h2>Star ratings</h2><span className="muted">Tasks, last 30 days</span></div>
+          <Bars data={ov.distribution} labels={['1★', '2★', '3★', '4★', '5★']} highlight={ov.distribution.indexOf(Math.max(...ov.distribution))} />
+        </section>
+      </div>
+      <RoleGuide role={viewer.role} division={viewer.division} />
+    </>
+  );
+}

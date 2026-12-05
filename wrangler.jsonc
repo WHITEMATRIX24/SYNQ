@@ -1,0 +1,14 @@
+// Cloudflare Workers config for Synq (built with the OpenNext adapter: `npm run deploy`).
+// Every page is live, per-user data, so no page cache (R2) or image optimizer binding is needed.
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "synq",
+	"main": ".open-next/worker.js",
+	"compatibility_date": "2026-12-01",
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"assets": {
+		"directory": ".open-next/assets",
+		"binding": "ASSETS"
+	},
+	"observability": { "enabled": true }
+}

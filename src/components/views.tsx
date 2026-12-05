@@ -1,0 +1,422 @@
+// Presentational pieces with no client state: safe in server and client components alike.
+import Link from 'next/link';
+import { ViewTransition, type ReactNode } from 'react';
+import { NavLink } from './nav-link';
+import { addDays, aboutHours, divisionShort, fmtDateCaps, fmtDateLong, fmtDateShort, fmtTime, initials, minutesOfDay, personLabel, workedMs } from '@/lib/format';
+import type { Attendance, Division, Role } from '@/lib/types';
+
+const PATHS: Record<string, ReactNode> = {
+  grid: <><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></>,
+  users: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5" /><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c2 .7 3.2 2.4 3.5 5.2" /></>,
+  team: <><circle cx="12" cy="7" r="3" /><circle cx="5" cy="15" r="2.5" /><circle cx="19" cy="15" r="2.5" /><path d="M12 10v3M7 14l3-1.5M17 14l-3-1.5" /></>,
+  clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
+  history: <><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6" /><path d="M3 4v4h4" /><path d="M12 8v4l3 2" /></>,
+  activity: <path d="M3 12h4l3-7 4 14 3-7h4" />,
+  download: <><path d="M12 4v11M7 10l5 5 5-5" /><path d="M5 20h14" /></>,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></>,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" /></>,
+  moon: <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />,
+  logout: <><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 8l-4 4 4 4M6 12h10" /></>,
+  key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 9-9M17 6l3 3M15 8l2 2" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  left: <path d="m15 5-7 7 7 7" />,
+  right: <path d="m9 5 7 7-7 7" />,
+  x: <path d="M6 6l12 12M18 6 6 18" />,
+  note: <><path d="M5 4h14v11l-5 5H5z" /><path d="M14 20v-5h5" /></>,
+  power: <><path d="M12 3v8" /><path d="M6.3 6.8a8 8 0 1 0 11.4 0" /></>,
+  trash: <><path d="M4 7h16M10 11v6M14 11v6" /><path d="M6 7l1 13h10l1-13M9 7V4h6v3" /></>,
+  edit: <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m13 7 4 4" /></>,
+  star: <path d="m12 3 2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4l-5.5 2.9 1-6.2L3 9.7l6.2-.9z" />,
+  user: <><circle cx="12" cy="8" r="4" /><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6" /></>,
+  arrow: <path d="M7 17 17 7M9 7h8v8" />,
+  code: <path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" />,
+  briefcase: <><rect x="3" y="7" width="18" height="13" rx="3" /><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18" /></>,
+  print: <><path d="M7 9V3h10v6" /><rect x="3" y="9" width="18" height="8" rx="2" /><path d="M7 14h10v7H7z" /></>,
+  up: <path d="M7 11v9H4v-9zM7 11l4-8a2.5 2.5 0 0 1 2.5 2.5V9h5.2a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.5 20H7" />,
+  down: <path d="M7 13V4H4v9zM7 13l4 8a2.5 2.5 0 0 0 2.5-2.5V15h5.2a2 2 0 0 0 2-2.3l-1.2-7A2 2 0 0 0 17.5 4H7" />,
+  settings: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2.2" /><circle cx="9" cy="17" r="2.2" /></>,
+  camera: <><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></>,
+  bell: <><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2.2 2.2 0 0 0 4 0" /></>,
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  send: <><path d="M21 3 10 14" /><path d="m21 3-7 18-4-7-7-4z" /></>,
+  report: <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></>,
+};
+export function Icon({ name, size = 18 }: { name: keyof typeof PATHS | string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {PATHS[name]}
+    </svg>
+  );
+}
+
+// Greys only: the palette is strictly black and white.
+const SHADES = ['#1b1b1d', '#2f2f32', '#444448', '#58585c', '#6a6a6f']; // all keep white initials above 4.5:1
+const shade = (s: string) => SHADES[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % SHADES.length];
+export function Avatar({ name, size = 36, ring = false, src }: { name: string; size?: number; ring?: boolean; src?: string | null }) {
+  // eslint-disable-next-line @next/next/no-img-element -- tiny pre-resized avatars from our own bucket; next/image adds nothing here
+  if (src) return <img className={`avatar photo${ring ? ' ring' : ''}`} src={src} alt="" width={size} height={size} loading="lazy" decoding="async" style={{ width: size, height: size }} title={name} />;
+  return (
+    <span className={`avatar${ring ? ' ring' : ''}`} style={{ width: size, height: size, background: shade(name), fontSize: size * 0.36 }} title={name} aria-hidden="true">
+      {initials(name)}
+    </span>
+  );
+}
+export function AvatarStack({ names, max = 4, size = 30 }: { names: string[]; max?: number; size?: number }) {
+  const extra = names.length - max;
+  return (
+    <span className="stack" aria-label={names.join(', ')}>
+      {names.slice(0, max).map((n, i) => <Avatar key={i} name={n} size={size} ring />)}
+      {extra > 0 && <span className="avatar ring more" style={{ width: size, height: size, fontSize: size * 0.34 }}>+{extra}</span>}
+    </span>
+  );
+}
+
+export function Stars({ value, size = 14 }: { value: number | null; size?: number }) {
+  const v = value ?? 0;
+  return (
+    <span className="stars-ro" aria-label={value == null ? 'Not rated' : `${value.toFixed(1)} out of 5 stars`}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span key={n} className={n <= Math.round(v) ? 'on' : ''}><Icon name="star" size={size} /></span>
+      ))}
+    </span>
+  );
+}
+export const rating = (v: number | null) => (v == null ? '–' : v.toFixed(1));
+
+/** Thin line chart; null points are skipped. */
+export function Sparkline({ values, max = 5, w = 220, h = 56, fill = true }: { values: (number | null)[]; max?: number; w?: number; h?: number; fill?: boolean }) {
+  const n = values.length;
+  const pts = values.map((v, i) => (v == null ? null : [n === 1 ? w / 2 : (i / (n - 1)) * w, h - 4 - (Math.min(v, max) / max) * (h - 8)] as const));
+  const segs = [pts.filter((p): p is readonly [number, number] => p != null)]; // days without ratings are skipped, not drawn as gaps
+  const line = (s: (readonly [number, number])[]) => s.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
+  const last = [...pts].reverse().find(Boolean);
+  return (
+    <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label="Trend">
+      {fill && segs.map((s, i) => s.length > 1 && <path key={'f' + i} className="spark-fill" d={`${line(s)}L${s.at(-1)![0]},${h}L${s[0][0]},${h}Z`} />)}
+      {segs.map((s, i) => <path key={i} className="spark-line" d={line(s)} pathLength={1} vectorEffect="non-scaling-stroke" />)}
+      {last && <circle className="spark-dot" cx={last[0]} cy={last[1]} r="3.5" />}
+    </svg>
+  );
+}
+
+/** Vertical bars with labels underneath. */
+export function Bars({ data, labels, highlight }: { data: number[]; labels: string[]; highlight?: number }) {
+  const max = Math.max(1, ...data);
+  return (
+    <div className="bars" role="img" aria-label={labels.map((l, i) => `${l}: ${data[i]}`).join(', ')}>
+      {data.map((v, i) => (
+        <div key={i} className={`bar${i === highlight ? ' hi' : ''}`} style={{ '--i': i } as React.CSSProperties}>
+          <span className="bar-val">{v}</span>
+          <span className="bar-col"><span style={{ height: `${Math.max(4, (v / max) * 100)}%` }} /></span>
+          <span className="bar-lab">{labels[i]}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Progress({ value, label }: { value: number; label?: string }) {
+  const pct = Math.round(Math.max(0, Math.min(1, value)) * 100);
+  return (
+    <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
+      <span style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+/** Big thin title with the date navigator underneath, like the reference "Management" header.
+ *  Phones get a week strip instead of the arrows: pass date + basePath (day pages) or week (the Today page). */
+export function PageHead({ title, date, today, basePath, right, sub, keep, back, week }: {
+  title: string; date?: string; today?: string; basePath?: string; right?: ReactNode; sub?: ReactNode; keep?: Record<string, string | null>;
+  back?: { href: string; label: string }; week?: { dots: string[]; links: Record<string, string> };
+}) {
+  const href = (d: string | null) => withQuery(basePath!, { ...keep, date: d === today ? null : d });
+  let strip: ReactNode = null;
+  if (date && basePath && today) {
+    const thisWeek = addDays(monday(date), 7) > today;
+    const next = shiftMonth(date, 1), nextDay = addDays(date, 7);
+    strip = (
+      <WeekStrip date={date} today={today} label="Choose day" to={href}
+        prev={<NavLink href={href(shiftMonth(date, -1))} aria-label={fmtDateLong(shiftMonth(date, -1))} prefetch={false} scroll={false}>{monthName(shiftMonth(date, -1))}</NavLink>}
+        next={next.slice(0, 7) <= today.slice(0, 7) ? <NavLink href={href(next < today ? next : today)} aria-label={fmtDateLong(next < today ? next : today)} prefetch={false} scroll={false}>{monthName(next)}</NavLink> : null}
+        nav={
+          <span className="wk-nav">
+            {!thisWeek && <NavLink className="chip" href={href(null)} prefetch={false} scroll={false}>Today</NavLink>}
+            <NavLink className="circle sm" href={href(addDays(date, -7))} aria-label="Previous week" prefetch={false} scroll={false}><Icon name="left" size={16} /></NavLink>
+            {thisWeek ? <span className="circle sm off" aria-hidden="true"><Icon name="right" size={16} /></span>
+              : <NavLink className="circle sm" href={href(nextDay < today ? nextDay : today)} aria-label="Next week" prefetch={false} scroll={false}><Icon name="right" size={16} /></NavLink>}
+          </span>
+        } />
+    );
+  } else if (week && today) {
+    strip = <WeekStrip date={today} today={today} label="This week" to={(d) => week.links[d] ?? null} dots={week.dots}
+      prev={<NavLink href="/history" aria-label="History">{monthName(shiftMonth(today, -1))}</NavLink>} />;
+  }
+  return (
+    <div className="head">
+      {back && <NavLink className="back-link" href={back.href}><span className="circle xs"><Icon name="left" size={14} /></span>{back.label}</NavLink>}
+      <h1>{title}</h1>
+      <div className="head-row">
+        {date && basePath ? (
+          <nav className="datenav" aria-label="Choose day">
+            <span className="datenav-label">{fmtDateCaps(date)}</span>
+            <NavLink className="circle sm" href={href(addDays(date, -1))} aria-label="Previous day" scroll={false}><Icon name="left" size={16} /></NavLink>
+            {date < today! ? <NavLink className="circle sm" href={href(addDays(date, 1))} aria-label="Next day" scroll={false}><Icon name="right" size={16} /></NavLink>
+              : <span className="circle sm off" aria-hidden="true"><Icon name="right" size={16} /></span>}
+            {date !== today && <NavLink className="chip" href={href(null)} scroll={false}>Today</NavLink>}
+          </nav>
+        ) : <span className="datenav-label">{sub}</span>}
+        {right}
+      </div>
+      {strip}
+    </div>
+  );
+}
+
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const monday = (d: string) => addDays(d, -((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7));
+const monthName = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' });
+/** The same day n months away, clamped to that month's length (31 March - 1 month = 28 February). */
+const shiftMonth = (d: string, n: number) => {
+  const [y, m, day] = d.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 + n, Math.min(day, new Date(Date.UTC(y, m + n, 0)).getUTCDate()))).toISOString().slice(0, 10);
+};
+
+/** Phone-only (CSS hides it on wider screens): the month with its neighbours faded, then the week with the
+ *  chosen day as a tall ink capsule. Past days link, future days are faded and inert. */
+function WeekStrip({ date, today, label, to, dots = [], prev, next, nav }: {
+  date: string; today: string; label: string; to: (d: string) => string | null; dots?: string[]; prev: ReactNode; next?: ReactNode; nav?: ReactNode;
+}) {
+  const start = monday(date);
+  return (
+    <nav className="wk" aria-label={label}>
+      <div className="wk-top">
+        <div className="wk-months">
+          <span className="wk-side wk-prev">{prev}</span>
+          <b className="wk-cur">{monthName(date)}{date.slice(0, 4) !== today.slice(0, 4) && <span className="wk-year">{date.slice(0, 4)}</span>}</b>
+          <span className="wk-side">{next ?? <span aria-hidden="true">{monthName(shiftMonth(date, 1))}</span>}</span>
+        </div>
+        {nav}
+      </div>
+      <ol className="wk-days">
+        {WEEKDAYS.map((wd, i) => {
+          const d = addDays(start, i);
+          const body = <>
+            {d === date && <ViewTransition name="wk-pill" share="pill-morph" default="none"><span className="wk-pill" aria-hidden="true" /></ViewTransition>}
+            <span className="wk-dow">{d === today ? 'Today' : wd}</span><span className="wk-num">{Number(d.slice(8))}</span>
+            {dots.includes(d) && <span className="wk-dot" aria-hidden="true" />}
+          </>;
+          const link = d !== date && d <= today ? to(d) : null;
+          return (
+            <li key={d}>
+              {d === date ? <span className="wk-day on" aria-current="date">{body}</span>
+                : link ? <NavLink className="wk-day" href={link} prefetch={false} scroll={link.includes('#')} aria-label={`${fmtDateLong(d)}${dots.includes(d) ? ', present' : ''}`}>{body}</NavLink>
+                : <span className={`wk-day${d > today ? ' off' : ''}`}>{body}</span>}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+/** basePath + only the params that have a value. */
+export const withQuery = (path: string, params: Record<string, string | null | undefined>) => {
+  const q = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => !!e[1])).toString();
+  return q ? `${path}?${q}` : path;
+};
+
+/** Link-based segmented control; the black pill slides to the chosen option on navigation. One per page. */
+export function Segmented({ items, active, label = 'Filter' }: { items: { label: string; href: string }[]; active: string; label?: string }) {
+  return (
+    <nav className="seg" aria-label={label}>
+      {items.map((i) => (
+        <NavLink key={i.label} href={i.href} scroll={false} className={i.label === active ? 'on' : ''} aria-current={i.label === active ? 'page' : undefined}>
+          {i.label === active && <ViewTransition name="seg-pill" share="pill-morph" default="none"><span className="seg-pill" aria-hidden="true" /></ViewTransition>}
+          <span className="seg-text">{i.label}</span>
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
+export type TimelineRow = { id: string; name: string; attendance: Attendance | null; href?: string; avatar?: string | null };
+/** Gantt of the day: one black pill per person from punch-in to punch-out (or now). */
+export function Timeline({ rows, tz, isToday }: { rows: TimelineRow[]; tz: string; isToday: boolean }) {
+  // eslint-disable-next-line react-hooks/purity -- server component, rendered once per request
+  const now = Date.now();
+  const present = rows.filter((r) => r.attendance);
+  const span = present.map((r) => {
+    const a = r.attendance!;
+    const start = minutesOfDay(a.punch_in, tz);
+    const open = !a.punch_out;
+    const stale = open && (!isToday || now - Date.parse(a.punch_in) > 16 * 36e5);
+    const endIso = a.punch_out ?? (stale ? null : new Date(now).toISOString());
+    let end = endIso ? minutesOfDay(endIso, tz) : start + 30;
+    if (end < start) end = 24 * 60; // crosses midnight
+    return { r, start, end, open: open && !stale, stale, ms: workedMs(a, now) };
+  });
+  const from = Math.min(9 * 60, ...span.map((s) => Math.floor(s.start / 60) * 60));
+  const to = Math.max(19 * 60, ...span.map((s) => Math.ceil(s.end / 60) * 60));
+  const hours = Array.from({ length: (to - from) / 60 + 1 }, (_, i) => from / 60 + i);
+  const pos = (m: number) => ((m - from) / (to - from)) * 100;
+  const label = (h: number) => `${((h + 11) % 12) + 1}${h < 12 || h === 24 ? 'am' : 'pm'}`;
+  const nowM = isToday ? minutesOfDay(new Date(now).toISOString(), tz) : null;
+
+  if (!rows.length) return <p className="empty">No one to show yet.</p>;
+  return (
+    <div className="timeline">
+      <div className="tl-scroll">
+        <div className="tl-inner" style={{ minWidth: hours.length * 64 }}>
+          <div className="tl-hours" aria-hidden="true">
+            {hours.map((h) => <span key={h} style={{ left: `${pos(h * 60)}%` }}>{label(h)}</span>)}
+          </div>
+          <div className="tl-rows">
+            {hours.map((h) => <i key={h} className="tl-grid" style={{ left: `${pos(h * 60)}%` }} aria-hidden="true" />)}
+            {nowM != null && nowM >= from && nowM <= to && <i className="tl-now" style={{ left: `${pos(nowM)}%` }} aria-hidden="true" />}
+            {span.map(({ r, start, end, open, stale, ms }, idx) => {
+              const body = (
+                <>
+                  <Avatar name={r.name} size={26} ring src={r.avatar} />
+                  <span className="tl-name">{r.name}</span>
+                  <span className="tl-dur">{stale ? 'no punch-out' : aboutHours(ms)}</span>
+                </>
+              );
+              const title = `${r.name}: ${fmtTime(r.attendance!.punch_in, tz)} – ${r.attendance!.punch_out ? fmtTime(r.attendance!.punch_out, tz) : stale ? 'no punch-out' : 'now'}`;
+              const style = { left: `${pos(start)}%`, width: `max(${pos(end) - pos(start)}%, 170px)`, '--i': idx } as React.CSSProperties;
+              const cls = `tl-pill${open ? ' live' : ''}${stale ? ' stale' : ''}`;
+              return (
+                <div key={r.id} className="tl-row">
+                  {r.href ? <Link href={r.href} className={cls} style={style} title={title}>{body}</Link>
+                    : <span className={cls} style={style} title={title}>{body}</span>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+      {rows.length > present.length && (
+        <p className="tl-absent">
+          <span>Not punched in</span>
+          {rows.filter((r) => !r.attendance).map((r) => (
+            <span key={r.id} className="tl-absent-name"><Avatar name={r.name} size={22} src={r.avatar} />{r.name}</span>
+          ))}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
+  return (
+    <div className="stat">
+      <span className="stat-label">{label}</span>
+      <span className="stat-value">{value}</span>
+      {sub && <span className="stat-sub">{sub}</span>}
+    </div>
+  );
+}
+
+export const dayLabel = (d: string, today: string) => (d === today ? 'Today' : d === addDays(today, -1) ? 'Yesterday' : fmtDateShort(d));
+
+/** The scene the glass floats over: porcelain forms lit from the top left, drifting slowly. */
+export function Backdrop() {
+  return <div className="backdrop" aria-hidden="true"><i className="form f1" /><i className="form f2" /><i className="form f3" /><i className="form f4" /></div>;
+}
+
+/** Tech = solid, BD = outlined, so the two divisions read apart at a glance in black and white. */
+export function DivisionBadge({ d, long = false }: { d: Division | null; long?: boolean }) {
+  if (!d) return null;
+  return (
+    <span className={`div-badge ${d}`} title={d === 'tech' ? 'Tech division' : 'Business Development division'}>
+      <Icon name={d === 'tech' ? 'code' : 'briefcase'} size={12} />{long ? (d === 'tech' ? 'Tech' : 'Business Development') : divisionShort(d)}
+    </span>
+  );
+}
+
+/* ---------------- dashboard helpers ---------------- */
+/** The person's position, shown on every dashboard so nobody wonders what they can do. */
+export function RoleChip({ role, division }: { role: Role; division: Division | null }) {
+  const icon = role === 'superadmin' ? 'key' : role === 'admin' ? 'briefcase' : role === 'lead' ? 'team' : role === 'intern' ? 'star' : 'user';
+  return <span className={`role-chip ${role}`}><Icon name={icon} size={14} />{personLabel(role, division)}</span>;
+}
+
+/** Today's steps, ticked off from real data. */
+export function DayChecklist({ items }: { items: { label: string; done: boolean; hint?: string }[] }) {
+  const done = items.filter((i) => i.done).length;
+  const pct = items.length ? done / items.length : 0;
+  return (
+    <section className="card checklist">
+      <div className="card-head">
+        <h2>Today&apos;s checklist</h2>
+        <span className="ring" aria-label={`${done} of ${items.length} done`}>
+          <svg viewBox="0 0 36 36" width="40" height="40" aria-hidden="true">
+            <circle cx="18" cy="18" r="15" className="ring-bg" />
+            <circle cx="18" cy="18" r="15" className="ring-fg" pathLength={1} style={{ strokeDashoffset: 1 - pct }} />
+          </svg>
+          <b>{done}/{items.length}</b>
+        </span>
+      </div>
+      <ol className="steps">
+        {items.map((i, n) => (
+          <li key={i.label} className={i.done ? 'done' : ''} style={{ '--i': n } as React.CSSProperties}>
+            <span className="tick" aria-hidden="true">{i.done ? <Icon name="check" size={14} /> : n + 1}</span>
+            <span><b>{i.label}</b>{i.hint && <span className="muted">{i.hint}</span>}</span>
+          </li>
+        ))}
+      </ol>
+      {done === items.length && <p className="all-done">All done for today. Nice work!</p>}
+    </section>
+  );
+}
+
+const GUIDE: Record<Role, string[]> = {
+  employee: [
+    'Tap Punch in when you start. The time is stamped by the server and can’t be edited.',
+    'Log each task as you finish it — type it and press Enter.',
+    'Your team lead rates every task from 1 to 5 stars and may leave a note.',
+    'The CEO may like 👍 or dislike 👎 your work, and can send you to-dos — they pop up and stay under “From the CEO” until you mark them done.',
+    'Tap Punch out when you leave. My history shows every past day, your hours and ratings.',
+  ],
+  intern: [
+    'Tap Punch in when you start. The time is stamped by the server and can’t be edited.',
+    'Log what you built or learned as you finish it — type it and press Enter.',
+    'Your team lead rates every task from 1 to 5 stars and may leave a note to help you grow.',
+    'The CEO may like 👍 or dislike 👎 your work, and can send you to-dos — they pop up and stay under “From the CEO” until you mark them done.',
+    'Tap Punch out when you leave. My history shows every past day, your hours and ratings.',
+  ],
+  lead: [
+    'Punch in and out like everyone else — the timeline shows who is in right now.',
+    '“To rate” collects every unrated task from the last two weeks in one list: give stars and notes without changing days.',
+    '“This week” shows each member’s attendance, hours, tasks and rating at a glance. Tap a name for their full history.',
+    'Send a to-do or note to the whole team, or to one person from their page. It pops up on their dashboard.',
+    'Add tasks for members on their cards, log your own work at the bottom, and download your team’s CSV from the header.',
+  ],
+  admin: [
+    'Overview shows who is in, hours, tasks and ratings for any day — filter by Tech or BD.',
+    'Open anyone to see their history; like 👍 or dislike 👎 any task right there or in the Daily report.',
+    'On a person’s page, send a To-do (“Daniel, complete this”) or a Note — it pops up on their dashboard and you see when it is seen and done.',
+    'Daily report has exact punch times, every task, star and comment, with CSV export and print.',
+  ],
+  superadmin: [
+    'People: add employees, interns, leads and the CEO; set their division, team, password and picture.',
+    'Teams: create Tech and BD teams and choose each team’s lead.',
+    'You can rate, comment on, react to or remove any task, and message anyone.',
+    'Activity log records every important change, and who made it.',
+  ],
+};
+
+/** Collapsible “how this works” for the viewer’s role. */
+export function RoleGuide({ role, division }: { role: Role; division: Division | null }) {
+  return (
+    <details className="card guide span-all">
+      <summary>
+        <span className="circle xs dark"><Icon name="note" size={14} /></span>
+        <b>How Synq works for you</b>
+        <RoleChip role={role} division={division} />
+        <span className="guide-caret" aria-hidden="true"><Icon name="right" size={16} /></span>
+      </summary>
+      <ol className="guide-steps">{GUIDE[role].map((g) => <li key={g}>{g}</li>)}</ol>
+    </details>
+  );
+}
