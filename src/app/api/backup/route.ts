@@ -3,12 +3,13 @@
 import { getMe } from '@/lib/session';
 import { adminClient } from '@/lib/supabase';
 
-const TABLES = ['profiles', 'teams', 'attendance', 'tasks', 'messages', 'audit'] as const;
+const TABLES = ['profiles', 'teams', 'attendance', 'tasks', 'messages', 'audit', 'projects', 'lead_projects', 'sprints', 'sprint_targets'] as const;
 
 async function dump(table: string) {
   const rows: unknown[] = [];
   for (let from = 0; ; from += 1000) { // Supabase returns at most 1000 rows per request
     const { data, error } = await adminClient().from(table).select('*').order('id').range(from, from + 999);
+    if (error?.code === 'PGRST205' || error?.code === '42P01') return null; // its migration hasn't been run yet
     if (error) throw new Error(`${table}: ${error.message}`);
     rows.push(...(data ?? []));
     if (!data || data.length < 1000) return rows;

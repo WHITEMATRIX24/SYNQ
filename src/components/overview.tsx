@@ -42,7 +42,7 @@ export function OverviewView({ ov, today, tz, basePath, title, viewer, children 
             { label: 'Tech', href: withQuery(basePath, { date: dateQ, div: 'tech' }) },
             { label: 'BD', href: withQuery(basePath, { date: dateQ, div: 'bd' }) },
           ]} />
-          <span className="chip solid">{t.present}/{t.people} present</span><span className="chip">{t.working} working now</span>
+          <span className="chip solid">{t.present}/{t.people} present</span><span className={t.working ? 'chip live' : 'chip'}>{t.working} working now</span>
         </span>} />
 
       {!div && (

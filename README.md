@@ -1,15 +1,15 @@
 # Synq — daily tracker
 
 Attendance (one-tap punch in/out), daily tasks and star ratings for Synq.
-Next.js 16 (App Router) + Supabase (Postgres + Auth). Black & white theme with dark mode.
+Next.js 16 (App Router) + Supabase (Postgres + Auth). Black & white liquid-glass theme with White Matrix blue accents and dark mode. Powered by White Matrix Software Solutions.
 
 ## Who sees what
 
 | Role | Signs in at | Can |
 |---|---|---|
-| Super admin | `/admin` | Everything: create people and teams, pick leads, assign members, reset passwords and pictures, rate / react to / message anyone, activity log |
-| Admin (CEO) | `/login` | See everyone: live attendance, tasks, star ratings, history, CSV export. Like / dislike any task, and send any person a to-do or note that pops up on their dashboard |
-| Team lead | `/login` | Punch in/out; log and rate each member's tasks 1–5 stars (with notes); a **To rate** queue of every unrated task from the last 14 days; a **This week** summary per member; send to-dos and notes to one member or the whole team; download the team CSV; log own work |
+| Super admin | `/admin` | Everything: create people and teams, pick leads, assign members, reset passwords and pictures, rate / react to / message anyone, review incentive claims and tidy the project list, activity log |
+| Admin (CEO) | `/login` | See everyone: live attendance, tasks, star ratings, history, CSV export. Like / dislike any task, and send any person a to-do or note that pops up on their dashboard. **Incentive sprints**: every lead's targets and KPIs, approve claims (up to ₹5,000) or return them with a note |
+| Team lead | `/login` | Punch in/out; log and rate each member's tasks 1–5 stars (with notes); a **To rate** queue of every unrated task from the last 14 days; a **This week** summary per member; send to-dos and notes to one member or the whole team; download the team CSV; log own work; **incentive sprint**: pick projects, set and tick off targets, submit the claim |
 | Employee | `/login` | Punch in/out; add today's tasks; see their ratings, CEO reactions and to-dos, and history |
 | Intern | `/intern` | The same portal as employees, with an Intern badge. Rated by their team lead |
 
@@ -21,15 +21,23 @@ Every team lead, employee and team belongs to one division. When the super admin
 
 `/report` (CEO and super admin): for any day, every person grouped by division → team, with exact punch-in and punch-out times (to the second), hours worked, absentees, each task with its stars and the lead's comment, and the day's average. Printable, with a one-day CSV.
 
+### Incentive sprints (team leads)
+
+The company's incentive claim form, built in. Every month has three sprints: **Sprint 1** is the 1st–10th, **Sprint 2** the 11th–20th, **Sprint 3** the 21st to the month end. A claim is due the day after its sprint ends (the 11th, the 21st and the 1st).
+
+- **Team leads** (`/sprint`) pick the projects they work on (client project, internal project or internal tool; anyone can add a missing one), set targets for the sprint against the form's milestones (project takeover, MVP, UAT deployment, UAT fixes, production deployment, other approved milestone), tick each one off with the date and evidence (a link or a note), answer the trainee-onboarding question, list extra achievements and blockers, and submit the claim from the sprint's last day. Planning reaches one sprint ahead. A submitted claim is locked until they withdraw it or it is returned.
+- **KPIs** are worked out from the ticked-off targets: a client milestone this sprint, internal project progress this sprint, internal progress within the last five sprints, plus the lead's trainee answer.
+- **The CEO and the super admin** (`/sprints`) see every lead's targets, KPIs and claim for any sprint, review the queue of submitted claims oldest first, approve an amount (at most ₹5,000 a sprint, so at most ₹15,000 a month) or return the claim with a note, and keep the shared project list tidy (rename, archive). Submits, withdrawals, reviews and project changes are in the activity log.
+
 Punch times are stamped by the database (`now()`) inside the `punch()` function. Nobody can type or edit a time.
 "Today" is the company day in **Asia/Kolkata** — change `company_tz()` in the migration if you need another zone.
 
 ## Set up Supabase (one time)
 
 1. Create a Supabase project.
-2. **Run the schema**: open SQL Editor and run each file in `supabase/migrations/` **in order**, one at a time:
-   `20261205000000_init.sql`, then `20261206000000_ceo_feedback.sql`, then `20261207000000_interns_avatars.sql`
-   (the last one also creates the public `avatars` storage bucket).
+2. **Run the schema**: open SQL Editor, paste `supabase/setup-all.sql` and run it once. It is every file in `supabase/migrations/` in order:
+   `20261205000000_init.sql`, `20261206000000_ceo_feedback.sql`, `20261207000000_interns_avatars.sql` (creates the public `avatars` storage bucket) and `20261208000000_sprints.sql` (incentive sprints).
+   **Already set up?** Run only the migrations you haven't run yet, e.g. just `20261208000000_sprints.sql`. Never run `setup-all.sql` on a project that has data.
    (Or with the CLI: `npx supabase link --project-ref <ref>` then `npx supabase db push`.)
 3. **Auth settings** (Authentication → Sign In / Providers → Email): keep Email enabled. Turn **off** "Allow new users to sign up" — accounts are only created by the super admin. Email confirmation doesn't matter (accounts are created pre-confirmed).
 4. **Keys**: `.env.local` already has this project's URL and publishable key. Add the **secret key** (Project Settings → API Keys → Secret keys, `sb_secret_…`) to `SUPABASE_SECRET_KEY=`.

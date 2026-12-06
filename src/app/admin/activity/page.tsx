@@ -11,6 +11,7 @@ const LABEL: Record<string, string> = {
   'user.create': 'Added person', 'user.update': 'Changed person', 'team.create': 'Created team', 'team.rename': 'Renamed team',
   'team.lead': 'Changed lead', 'team.delete': 'Deleted team', 'task.rate': 'Changed rating', 'task.delete': 'Deleted rated task',
   'password.change': 'Changed password', 'task.react': 'CEO reaction', 'message.send': 'Sent message', 'message.team': 'Messaged a team', 'user.avatar': 'Changed picture',
+  'project.create': 'Added project', 'project.update': 'Changed project', 'sprint.submit': 'Submitted claim', 'sprint.withdraw': 'Withdrew claim', 'sprint.review': 'Reviewed claim',
 };
 
 export default async function ActivityPage() {
@@ -18,7 +19,7 @@ export default async function ActivityPage() {
   const [{ tz }, log] = await Promise.all([getClock(), auditLog()]);
   return (
     <Shell me={me} active="/admin/activity">
-      <PageHead back={{ href: '/admin', label: 'Control room' }} title="Activity" sub="The latest 300 changes to people, teams and ratings"
+      <PageHead back={{ href: '/admin', label: 'Control room' }} title="Activity" sub="The latest 300 changes to people, teams, ratings and incentive claims"
         right={<a className="pill dark" href="/api/backup" download title="Every table as JSON. The free Supabase plan has no downloadable backups, so save one weekly.">
           <span className="circle xs light"><Icon name="download" size={14} /></span>Download backup</a>} />
       <section className="card span-all">

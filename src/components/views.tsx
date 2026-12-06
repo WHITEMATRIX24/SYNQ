@@ -2,8 +2,8 @@
 import Link from 'next/link';
 import { ViewTransition, type ReactNode } from 'react';
 import { NavLink } from './nav-link';
-import { addDays, aboutHours, divisionShort, fmtDateCaps, fmtDateLong, fmtDateShort, fmtTime, initials, minutesOfDay, personLabel, workedMs } from '@/lib/format';
-import type { Attendance, Division, Role } from '@/lib/types';
+import { aboutHours, addDays, divisionShort, firstName, fmtDateCaps, fmtDateLong, fmtDateShort, fmtTime, initials, kindLabel, minutesOfDay, personLabel, workedMs } from '@/lib/format';
+import type { Attendance, Division, ProjectKind, Role } from '@/lib/types';
 
 const PATHS: Record<string, ReactNode> = {
   grid: <><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></>,
@@ -40,6 +40,8 @@ const PATHS: Record<string, ReactNode> = {
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   send: <><path d="M21 3 10 14" /><path d="m21 3-7 18-4-7-7-4z" /></>,
   report: <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></>,
+  target: <><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /><circle cx="12" cy="12" r="0.6" /></>,
+  rupee: <path d="M7 4.5h10M7 9h10M9 4.5c3.8 0 5.6 1.8 5.6 4.5S12.8 13.5 9 13.5H7.5l7.5 6" />,
 };
 export function Icon({ name, size = 18 }: { name: keyof typeof PATHS | string; size?: number }) {
   return (
@@ -50,7 +52,8 @@ export function Icon({ name, size = 18 }: { name: keyof typeof PATHS | string; s
 }
 
 // Greys only: the palette is strictly black and white.
-const SHADES = ['#1b1b1d', '#2f2f32', '#444448', '#58585c', '#6a6a6f']; // all keep white initials above 4.5:1
+// White Matrix tints: midnight, brand-bright indigo, deep teal, slate indigo, graphite. All keep white initials above 4.5:1.
+const SHADES = ['#1b1c3d', '#4a4fc4', '#145f60', '#3a3d6b', '#2f2f32'];
 const shade = (s: string) => SHADES[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % SHADES.length];
 export function Avatar({ name, size = 36, ring = false, src }: { name: string; size?: number; ring?: boolean; src?: string | null }) {
   // eslint-disable-next-line @next/next/no-img-element -- tiny pre-resized avatars from our own bucket; next/image adds nothing here
@@ -88,6 +91,7 @@ export function Sparkline({ values, max = 5, w = 220, h = 56, fill = true }: { v
   const n = values.length;
   const pts = values.map((v, i) => (v == null ? null : [n === 1 ? w / 2 : (i / (n - 1)) * w, h - 4 - (Math.min(v, max) / max) * (h - 8)] as const));
   const segs = [pts.filter((p): p is readonly [number, number] => p != null)]; // days without ratings are skipped, not drawn as gaps
+  if (segs[0].length < 2) return null; // one rated day is no trend: a lone end dot reads as a glitch
   const line = (s: (readonly [number, number])[]) => s.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
   const last = [...pts].reverse().find(Boolean);
   return (
@@ -241,12 +245,13 @@ export function Segmented({ items, active, label = 'Filter' }: { items: { label:
 }
 
 export type TimelineRow = { id: string; name: string; attendance: Attendance | null; href?: string; avatar?: string | null };
-/** Gantt of the day: one black pill per person from punch-in to punch-out (or now). */
+/** Gantt of the day: each pill runs from punch-in to punch-out (or now) and is always wide enough for the name it shows. */
 export function Timeline({ rows, tz, isToday }: { rows: TimelineRow[]; tz: string; isToday: boolean }) {
   // eslint-disable-next-line react-hooks/purity -- server component, rendered once per request
   const now = Date.now();
   const present = rows.filter((r) => r.attendance);
-  const span = present.map((r) => {
+  const firsts = present.map((r) => firstName(r.name).toLowerCase());
+  const span = present.map((r, i) => {
     const a = r.attendance!;
     const start = minutesOfDay(a.punch_in, tz);
     const open = !a.punch_out;
@@ -254,11 +259,16 @@ export function Timeline({ rows, tz, isToday }: { rows: TimelineRow[]; tz: strin
     const endIso = a.punch_out ?? (stale ? null : new Date(now).toISOString());
     let end = endIso ? minutesOfDay(endIso, tz) : start + 30;
     if (end < start) end = 24 * 60; // crosses midnight
-    return { r, start, end, open: open && !stale, stale, ms: workedMs(a, now) };
+    const shared = firsts.indexOf(firsts[i]) !== firsts.lastIndexOf(firsts[i]); // two Haris in that day: both show in full
+    return { r, who: shared ? r.name : firstName(r.name), start, end: Math.min(end, 24 * 60), open: open && !stale, stale, ms: workedMs(a, now) };
   });
   const from = Math.min(9 * 60, ...span.map((s) => Math.floor(s.start / 60) * 60));
   const to = Math.max(19 * 60, ...span.map((s) => Math.ceil(s.end / 60) * 60));
   const hours = Array.from({ length: (to - from) / 60 + 1 }, (_, i) => from / 60 + i);
+  // hour labels: every hour (every other on a very long day); a narrow card keeps about six and hides the .minor rest
+  const every = hours.length > 16 ? 2 : 1;
+  const step = Math.ceil((hours.length - 1) / 6 / every) * every;
+  const minor = (h: number) => (h - hours[0]) % step !== 0;
   const pos = (m: number) => ((m - from) / (to - from)) * 100;
   const label = (h: number) => `${((h + 11) % 12) + 1}${h < 12 || h === 24 ? 'am' : 'pm'}`;
   const nowM = isToday ? minutesOfDay(new Date(now).toISOString(), tz) : null;
@@ -267,26 +277,27 @@ export function Timeline({ rows, tz, isToday }: { rows: TimelineRow[]; tz: strin
   return (
     <div className="timeline">
       <div className="tl-scroll">
-        <div className="tl-inner" style={{ minWidth: hours.length * 64 }}>
+        <div className="tl-inner">
           <div className="tl-hours" aria-hidden="true">
-            {hours.map((h) => <span key={h} style={{ left: `${pos(h * 60)}%` }}>{label(h)}</span>)}
+            {hours.filter((h) => (h - hours[0]) % every === 0).map((h) => <span key={h} className={minor(h) ? 'minor' : undefined} style={{ left: `${pos(h * 60)}%` }}>{label(h)}</span>)}
           </div>
           <div className="tl-rows">
-            {hours.map((h) => <i key={h} className="tl-grid" style={{ left: `${pos(h * 60)}%` }} aria-hidden="true" />)}
+            {hours.map((h) => <i key={h} className={minor(h) ? 'tl-grid minor' : 'tl-grid'} style={{ left: `${pos(h * 60)}%` }} aria-hidden="true" />)}
             {nowM != null && nowM >= from && nowM <= to && <i className="tl-now" style={{ left: `${pos(nowM)}%` }} aria-hidden="true" />}
-            {span.map(({ r, start, end, open, stale, ms }, idx) => {
+            {span.map(({ r, who, start, end, open, stale, ms }, idx) => {
               const body = (
                 <>
                   <Avatar name={r.name} size={26} ring src={r.avatar} />
-                  <span className="tl-name">{r.name}</span>
-                  <span className="tl-dur">{stale ? 'no punch-out' : aboutHours(ms)}</span>
+                  <span className="tl-text"><span className="tl-name">{who}</span>{' '}<span className="tl-dur">{stale ? 'no punch-out' : aboutHours(ms)}</span></span>
                 </>
               );
               const title = `${r.name}: ${fmtTime(r.attendance!.punch_in, tz)} – ${r.attendance!.punch_out ? fmtTime(r.attendance!.punch_out, tz) : stale ? 'no punch-out' : 'now'}`;
-              const style = { left: `${pos(start)}%`, width: `max(${pos(end) - pos(start)}%, 170px)`, '--i': idx } as React.CSSProperties;
+              const style = { width: `${pos(end) - pos(start)}%`, '--i': idx } as React.CSSProperties;
               const cls = `tl-pill${open ? ' live' : ''}${stale ? ' stale' : ''}`;
               return (
                 <div key={r.id} className="tl-row">
+                  {/* the gap up to punch-in; near midnight it gives way (see .tl-lead) */}
+                  <i className="tl-lead" style={{ flexBasis: `${pos(start)}%` }} />
                   {r.href ? <Link href={r.href} className={cls} style={style} title={title}>{body}</Link>
                     : <span className={cls} style={style} title={title}>{body}</span>}
                 </div>
@@ -332,6 +343,11 @@ export function DivisionBadge({ d, long = false }: { d: Division | null; long?: 
       <Icon name={d === 'tech' ? 'code' : 'briefcase'} size={12} />{long ? (d === 'tech' ? 'Tech' : 'Business Development') : divisionShort(d)}
     </span>
   );
+}
+
+/** Client projects in brand indigo, WhiteMatrix internal projects outlined in it, internal tools with a teal dot. */
+export function KindBadge({ kind }: { kind: ProjectKind }) {
+  return <span className={`kind ${kind}`}>{kindLabel(kind)}</span>;
 }
 
 /* ---------------- dashboard helpers ---------------- */
@@ -391,6 +407,7 @@ const GUIDE: Record<Role, string[]> = {
     '“This week” shows each member’s attendance, hours, tasks and rating at a glance. Tap a name for their full history.',
     'Send a to-do or note to the whole team, or to one person from their page. It pops up on their dashboard.',
     'Add tasks for members on their cards, log your own work at the bottom, and download your team’s CSV from the header.',
+    'Incentive sprint: pick the projects you work on, set targets for each 10-day sprint (1st–10th, 11th–20th, 21st–month end) and tick them off with a date and evidence. Submit the claim from the sprint’s last day; the CEO approves up to ₹5,000.',
   ],
   admin: [
     'Overview shows who is in, hours, tasks and ratings for any day — filter by Tech or BD.',
@@ -398,11 +415,13 @@ const GUIDE: Record<Role, string[]> = {
     'Rate your team leads: “Leads to rate” on Overview lists their unrated tasks — give 1 to 5 stars and a note. Leads rate everyone else.',
     'On a person’s page, send a To-do (“Daniel, complete this”) or a Note — it pops up on their dashboard and you see when it is seen and done.',
     'Daily report has exact punch times, every task, star and comment, with CSV export and print.',
+    'Incentive sprints shows every lead’s targets and KPIs for each 10-day sprint. Approve a claim (up to ₹5,000 a sprint) or return it with a note.',
   ],
   superadmin: [
     'People: add employees, interns, leads and the CEO; set their division, team, password and picture.',
     'Teams: create Tech and BD teams and choose each team’s lead.',
     'You can rate, comment on, react to or remove any task, and message anyone.',
+    'Incentive sprints: see and review every lead’s claims like the CEO, and keep the project list tidy.',
     'Activity log records every important change, and who made it.',
   ],
 };

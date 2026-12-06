@@ -59,3 +59,47 @@ export interface Clock {
 }
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
+
+/* ---------------- incentive sprints ---------------- */
+export type ProjectKind = 'client' | 'internal' | 'tool';
+/** The claim form's milestone list, in its order. */
+export type Milestone = 'takeover' | 'mvp' | 'uat' | 'uat_fix' | 'production' | 'other';
+export type SprintStatus = 'open' | 'submitted' | 'approved' | 'returned';
+/** A trainee joined the team this month / none joined, HR notified and exception requested / none joined. */
+export type TraineeKpi = 'yes' | 'exception' | 'no';
+
+export interface Project {
+  id: number;
+  name: string;
+  kind: ProjectKind;
+  client: string | null;
+  archived: boolean;
+  created_by: string | null;
+}
+
+/** One lead's claim for one sprint. */
+export interface Sprint {
+  id: number;
+  lead_id: string;
+  starts_on: string;
+  ends_on: string;
+  trainee_kpi: TraineeKpi | null;
+  extras: string | null;
+  notes: string | null;
+  status: SprintStatus;
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  reviewer_name: string | null;
+  amount: number | null;
+  review_note: string | null;
+}
+
+export interface SprintTarget {
+  id: number;
+  sprint_id: number;
+  project_id: number;
+  milestone: Milestone;
+  title: string;
+  done_on: string | null;
+  evidence: string | null;
+}

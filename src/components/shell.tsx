@@ -8,6 +8,7 @@ import type { Profile, Role } from '@/lib/types';
 import { LiveClock, Notifier, PunchButton, Settings, ThemeToggle } from './client';
 import { Avatar, Backdrop, Icon } from './views';
 import { NavLink } from './nav-link';
+import { PoweredBy, SynqMark } from './brand';
 
 // `short` is the label under the icon in the phone tab bar; `label` is the desktop tooltip.
 export const NAV: Record<Role, { href: string; label: string; icon: string; short?: string }[]> = {
@@ -15,16 +16,19 @@ export const NAV: Record<Role, { href: string; label: string; icon: string; shor
     { href: '/admin', label: 'Overview', icon: 'grid' },
     { href: '/admin/teams', label: 'Teams', icon: 'team' },
     { href: '/admin/people', label: 'People', icon: 'users' },
+    { href: '/sprints', label: 'Incentive sprints', icon: 'target', short: 'Sprints' },
     { href: '/report', label: 'Daily report', icon: 'report', short: 'Report' },
     { href: '/admin/activity', label: 'Activity log', icon: 'activity', short: 'Activity' },
   ],
   admin: [
     { href: '/dashboard', label: 'Overview', icon: 'grid' },
     { href: '/people', label: 'People & ratings', icon: 'users', short: 'People' },
+    { href: '/sprints', label: 'Incentive sprints', icon: 'target', short: 'Sprints' },
     { href: '/report', label: 'Daily report', icon: 'report', short: 'Report' },
   ],
   lead: [
     { href: '/team', label: 'My team', icon: 'team', short: 'Team' },
+    { href: '/sprint', label: 'Incentive sprint', icon: 'target', short: 'Sprint' },
     { href: '/history', label: 'My history', icon: 'history', short: 'History' },
   ],
   employee: [
@@ -49,7 +53,9 @@ export async function Shell({ me, active, children }: { me: Profile; active: str
       <Backdrop />
       <div className="frame">
         <aside className="side">
-          <Link href={NAV[me.role][0].href} className="logo" aria-label="Synq home">S</Link>
+          <Link href={NAV[me.role][0].href} className="side-brand" aria-label="Synq home">
+            <span className="logo"><SynqMark size={32} /></span><span className="side-word" aria-hidden="true">synq</span>
+          </Link>
           <nav className="side-nav" aria-label="Main">
             {NAV[me.role].map((n) => (
               <NavLink key={n.href} href={n.href} className={`side-link${active === n.href ? ' on' : ''}`} aria-current={active === n.href ? 'page' : undefined} title={n.label}>
@@ -89,6 +95,7 @@ export async function Shell({ me, active, children }: { me: Profile; active: str
           <ViewTransition key={active} enter="page-in" exit="page-out" default="none">
             <div className="content">{children}</div>
           </ViewTransition>
+          <footer className="app-foot"><PoweredBy /></footer>
         </main>
       </div>
     </>

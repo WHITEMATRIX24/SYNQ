@@ -1,6 +1,6 @@
 // Pure helpers shared by server and client components. Every time is formatted in the company timezone
 // passed in, so server and browser render identical text.
-import type { Division, Role, Task } from './types';
+import type { Division, Milestone, ProjectKind, Role, SprintStatus, Task, TraineeKpi } from './types';
 
 export const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 export const isDate = (s: unknown): s is string =>
@@ -37,7 +37,11 @@ export const workedMs = (a: { punch_in: string; punch_out: string | null } | nul
 
 export const initials = (name: string) =>
   name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
-export const firstName = (name: string) => name.trim().split(/\s+/)[0];
+/** The name a person goes by: the first word that is not an initial, so "K. P. Annamma" is Annamma. */
+export const firstName = (name: string) => {
+  const words = name.trim().split(/\s+/);
+  return words.find((w) => !/^(\p{L}\.)*\p{L}\.?$/u.test(w)) ?? words[0];
+};
 export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export const roleLabel = (r: Role) => ({ superadmin: 'Super admin', admin: 'Admin', lead: 'Team lead', employee: 'Employee', intern: 'Intern' })[r];
 /** Team members: placed in a team, rated by its lead. */
@@ -69,3 +73,74 @@ export const minutesOfDay = (iso: string, tz: string) => {
 };
 export const attLine = (a: { punch_in: string; punch_out: string | null } | null | undefined, tz: string) =>
   !a ? 'Not punched in' : a.punch_out ? `${fmtTime(a.punch_in, tz)} – ${fmtTime(a.punch_out, tz)} · ${dur(workedMs(a))}` : `In since ${fmtTime(a.punch_in, tz)}`;
+
+/* ---------------- incentive sprints ---------------- */
+// The company claim form's calendar: Sprint 1 is the 1st–10th, Sprint 2 the 11th–20th, Sprint 3 the 21st to the last day.
+/** The sprint a day falls in. Its claim is due the day after it ends: the 11th, the 21st or the 1st. */
+export function sprintOf(d: string) {
+  const [y, m, day] = d.split('-').map(Number);
+  const n = day <= 10 ? 1 : day <= 20 ? 2 : 3;
+  const ym = d.slice(0, 8);
+  const end = n === 3 ? new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10) : ym + (n === 1 ? '10' : '20'); // day 0 of next month = last day
+  return { n, start: ym + ['01', '11', '21'][n - 1], end, due: addDays(end, 1) };
+}
+export const sprintBefore = (start: string) => sprintOf(addDays(start, -1)).start;
+export const sprintAfter = (start: string) => sprintOf(sprintOf(start).due).start;
+export const sprintName = (start: string) => `Sprint ${sprintOf(start).n}`;
+/** The sprint a page's ?s= asks for: any date picks its sprint, and planning reaches at most one sprint ahead. */
+export function pickSprint(q: unknown, today: string) {
+  const current = sprintOf(today).start, last = sprintAfter(current);
+  if (!isDate(q)) return current;
+  const s = sprintOf(q).start;
+  return s > last ? last : s;
+}
+const monShort = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short' });
+/** "Dec 11–20, 2026" */
+export const sprintRange = (start: string) => `${monShort(start)} ${Number(start.slice(8))}–${Number(sprintOf(start).end.slice(8))}, ${start.slice(0, 4)}`;
+/** "December 2026" */
+export const monthYear = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+
+export const SPRINT_CAP = 5000; // ₹ per sprint, from the claim form
+export const MONTH_CAP = 15000; // ₹ per month: three sprints at the cap, so the per-sprint cap already enforces it
+export const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+export const PROJECT_KINDS: ProjectKind[] = ['client', 'internal', 'tool'];
+export const kindLabel = (k: ProjectKind) => ({ client: 'Client project', internal: 'Internal project', tool: 'Internal tool' })[k];
+export const MILESTONES: Milestone[] = ['takeover', 'mvp', 'uat', 'uat_fix', 'production', 'other'];
+export const milestoneLabel = (m: Milestone) => ({
+  takeover: 'Project takeover / proposal acceptance', mvp: 'MVP delivery', uat: 'UAT deployment',
+  uat_fix: 'UAT feedback and bug fixing', production: 'Production deployment', other: 'Other distinct approved milestone',
+})[m];
+export const TRAINEE_KPIS: TraineeKpi[] = ['yes', 'exception', 'no'];
+export const traineeLabel = (t: TraineeKpi) => ({ yes: 'Yes, a trainee joined', exception: 'No, exception requested', no: 'No trainee' })[t];
+
+/** What a claim's chip says, from its status and the calendar. */
+export function claimState(status: SprintStatus | null | undefined, start: string, today: string) {
+  const s = sprintOf(start);
+  if (status === 'approved') return { label: 'Approved', tone: 'accent' } as const;
+  if (status === 'submitted') return { label: 'Submitted', tone: 'solid' } as const;
+  if (status === 'returned') return { label: 'Returned for changes', tone: 'plain' } as const;
+  if (today < start) return { label: 'Upcoming', tone: 'plain' } as const;
+  if (today <= s.end) return { label: 'In progress', tone: 'plain' } as const;
+  return { label: today === s.due ? 'Claim due today' : 'Not submitted', tone: 'plain' } as const;
+}
+
+// Self-check: the sprint calendar at month ends, leap years and the year boundary.
+if (process.env.NODE_ENV !== 'production') {
+  const c = (d: string, start: string, end: string, due: string) => {
+    const s = sprintOf(d);
+    console.assert(s.start === start && s.end === end && s.due === due, `sprintOf(${d}) gave ${JSON.stringify(s)}`);
+  };
+  c('2026-12-01', '2026-12-01', '2026-12-10', '2026-12-11');
+  c('2026-12-10', '2026-12-01', '2026-12-10', '2026-12-11');
+  c('2026-12-11', '2026-12-11', '2026-12-20', '2026-12-21');
+  c('2026-12-31', '2026-12-21', '2026-12-31', '2027-01-01');
+  c('2027-02-21', '2027-02-21', '2027-02-28', '2027-03-01');
+  c('2028-02-29', '2028-02-21', '2028-02-29', '2028-03-01');
+  c('2027-04-30', '2027-04-21', '2027-04-30', '2027-05-01');
+  console.assert(sprintBefore('2027-01-01') === '2026-12-21' && sprintAfter('2026-12-21') === '2027-01-01' && sprintAfter('2026-12-01') === '2026-12-11', 'sprint neighbours');
+  console.assert(pickSprint(undefined, '2026-12-06') === '2026-12-01' && pickSprint('2026-11-25', '2026-12-06') === '2026-11-21'
+    && pickSprint('2027-05-05', '2026-12-06') === '2026-12-11' && pickSprint('2027-01-05', '2026-12-25') === '2027-01-01'
+    && pickSprint(['2026-11-01'], '2026-12-06') === '2026-12-01', 'pickSprint');
+  console.assert(firstName('K. P. Annamma') === 'Annamma' && firstName('A.R. Rahman') === 'Rahman' && firstName('Annamma Varghese K P') === 'Annamma'
+    && firstName('K P') === 'K' && firstName(' Joel  Thomas ') === 'Joel' && firstName('Al Pacino') === 'Al', 'firstName');
+}

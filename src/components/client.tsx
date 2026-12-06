@@ -619,6 +619,30 @@ export function GlassLight() {
   return null;
 }
 
+/** Lifts the loading screen (components/splash.tsx) once the intro has played and the page is interactive,
+ *  or at once on a tap or key press. */
+export function SplashGate() {
+  useEffect(() => {
+    const html = document.documentElement;
+    if (html.dataset.splash !== 'on') return;
+    // the splash's failsafe animation started at its first paint, so its clock is the intro's clock
+    const shown = Number(document.querySelector('.splash')?.getAnimations?.()[0]?.currentTime) || 0;
+    const intro = matchMedia('(prefers-reduced-motion: reduce)').matches ? 900 : 2700;
+    let timer = 0, done = 0;
+    const off = () => { removeEventListener('pointerdown', lift); removeEventListener('keydown', lift); };
+    function lift() {
+      clearTimeout(timer); off();
+      html.dataset.splash = 'out';
+      done = window.setTimeout(() => { html.dataset.splash = 'done'; }, 600);
+    }
+    timer = window.setTimeout(lift, Math.max(0, intro - shown));
+    addEventListener('pointerdown', lift);
+    addEventListener('keydown', lift);
+    return () => { clearTimeout(timer); clearTimeout(done); off(); };
+  }, []);
+  return null;
+}
+
 /* ---------------- profile picture ---------------- */
 const VIEW = 240, OUT = 256; // on-screen crop circle, saved size: sharp at every avatar size, ~15 KB, light on free-tier bandwidth
 

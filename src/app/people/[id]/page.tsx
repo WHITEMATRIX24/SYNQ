@@ -6,6 +6,8 @@ import { isMemberRole, isWorkerRole } from '@/lib/format';
 import { Shell } from '@/components/shell';
 import { HistoryView, RANGES, pickRange } from '@/components/history';
 import { MessageComposer, SentMessages } from '@/components/client';
+import { NavLink } from '@/components/nav-link';
+import { Icon } from '@/components/views';
 
 export const metadata: Metadata = { title: 'Person' };
 
@@ -34,6 +36,11 @@ export default async function PersonPage({ params, searchParams }: PageProps<'/p
       <HistoryView h={h} today={today} tz={tz} range={range} basePath={`/people/${id}`} title={h.person.name}
         graderId={grades ? me.id : undefined} noDelete={me.role === 'admin'} reactorId={ceo ? me.id : undefined}
         back={{ href: active, label: me.role === 'lead' ? 'My team' : me.role === 'admin' ? 'People & ratings' : 'People' }}>
+        {ceo && h.person.role === 'lead' && (
+          <NavLink className="claim-hint link" href={`/sprints/${h.person.id}`}>
+            <Icon name="target" size={16} />{h.person.name.split(' ')[0]}’s incentive sprint: targets, KPIs and claims<Icon name="arrow" size={15} />
+          </NavLink>
+        )}
         {reachable && (
           <div className="grid-msg">
             <section className="card">

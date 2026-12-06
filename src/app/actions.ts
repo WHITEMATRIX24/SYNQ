@@ -5,9 +5,12 @@ import { refresh } from 'next/cache';
 import { adminClient, passwordCheckClient, userClient } from '@/lib/supabase';
 import { getClock, getMe, homeFor } from '@/lib/session';
 import { leadTeam, profileById, teamById } from '@/lib/data';
-import { divisionShort, isDate, isDivision, isMemberRole, isWorkerRole } from '@/lib/format';
+import {
+  MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, divisionShort, firstName, fmtDateShort, inr, isDate, isDivision, isMemberRole, isWorkerRole,
+  kindLabel, sprintAfter, sprintName, sprintOf, sprintRange,
+} from '@/lib/format';
 import { usernameToEmail } from '@/lib/env';
-import type { ActionResult, Division, Profile, Role } from '@/lib/types';
+import type { ActionResult, Division, Milestone, Profile, Project, ProjectKind, Role, SprintStatus, TraineeKpi } from '@/lib/types';
 
 const ok = (message?: string): ActionResult => ({ ok: true, message });
 const fail = (error: string): ActionResult => ({ ok: false, error });
@@ -437,4 +440,275 @@ export async function deleteTeam(id: number): Promise<ActionResult> {
   await audit(m, 'team.delete', t.name);
   refresh();
   return ok(`${t.name} deleted`);
+}
+
+/* ---------------- incentive sprints ---------------- */
+// A lead keeps one claim per sprint and edits it until they submit; the CEO or the super admin then approves an amount or
+// returns it with a note. The claim form caps a sprint at ₹5,000 and a month at ₹15,000; every month has exactly three
+// sprints, so the per-sprint cap enforces the monthly one too.
+type DbErr = { message: string; code?: string };
+const dbText = (e: DbErr) => (e.code === 'PGRST205' || e.code === '42P01' ? 'Incentive sprints are not set up yet. Run the latest database migration.' : e.message);
+const LOCKED: Partial<Record<SprintStatus, string>> = {
+  submitted: 'This claim is submitted. Withdraw it to make changes.',
+  approved: 'This claim is approved, so it can no longer change.',
+};
+type OwnSprint = { id: number; starts_on: string; ends_on: string; status: SprintStatus; trainee_kpi: TraineeKpi | null; extras: string | null };
+type TargetSprint = { lead_id: string; starts_on: string; ends_on: string; status: SprintStatus };
+
+/** The lead's own claim for the sprint starting on `start`, or why it can't change. `create` makes it on first write. */
+async function ownSprint(m: Profile, start: string, create: boolean): Promise<OwnSprint | string> {
+  if (!isDate(start) || sprintOf(start).start !== start) return 'Pick a valid sprint.';
+  const { today } = await getClock();
+  if (start > sprintAfter(sprintOf(today).start)) return 'You can plan this sprint and the next one.';
+  const cols = 'id, starts_on, ends_on, status, trainee_kpi, extras';
+  const find = () => db().from('sprints').select(cols).eq('lead_id', m.id).eq('starts_on', start).maybeSingle();
+  let r = await find();
+  if (!r.error && !r.data && create) {
+    const made = await db().from('sprints').insert({ lead_id: m.id, starts_on: start, ends_on: sprintOf(start).end }).select(cols).single();
+    r = made.error?.code === '23505' ? await find() : made; // another tab created it a moment earlier
+  }
+  if (r.error) return dbText(r.error);
+  const s = r.data as OwnSprint | null;
+  if (!s) return 'Add a target to this sprint first.';
+  return LOCKED[s.status] ?? s;
+}
+
+/** Targets are set against a project the lead picked and that is still active. Returns why not, or null. */
+async function checkMyProject(m: Profile, projectId: number) {
+  if (!Number.isInteger(projectId)) return 'Pick one of your projects.';
+  const [pick, p] = await Promise.all([
+    db().from('lead_projects').select('id').eq('lead_id', m.id).eq('project_id', projectId).maybeSingle(),
+    db().from('projects').select('archived').eq('id', projectId).maybeSingle(),
+  ]);
+  const e = pick.error ?? p.error;
+  if (e) return dbText(e);
+  return pick.data && p.data && !p.data.archived ? null : 'Pick one of your active projects.';
+}
+
+async function ownTarget(m: Profile, id: number): Promise<{ id: number; project_id: number; sprint: TargetSprint } | string> {
+  const { data, error } = await db().from('sprint_targets').select('id, project_id, sprint:sprints(lead_id, starts_on, ends_on, status)').eq('id', Number(id)).maybeSingle();
+  if (error) return dbText(error);
+  const t = data as unknown as { id: number; project_id: number; sprint: TargetSprint | null } | null;
+  if (!t?.sprint || t.sprint.lead_id !== m.id) return 'Target not found.';
+  return LOCKED[t.sprint.status] ?? { ...t, sprint: t.sprint };
+}
+
+export async function createProject(input: { name: string; kind: ProjectKind; client?: string }): Promise<ActionResult> {
+  const m = await me('lead', 'admin', 'superadmin');
+  if (!m) return fail('Only team leads, the CEO and the super admin can add projects.');
+  const name = str(input?.name), client = str(input?.client), kind = input?.kind;
+  if (!name || name.length > 80) return fail('Enter a project name (up to 80 characters).');
+  if (!PROJECT_KINDS.includes(kind)) return fail('Choose client project, internal project or internal tool.');
+  if (client.length > 80) return fail('Keep the client name under 80 characters.');
+  const { data, error } = await db().from('projects').insert({ name, kind, client: kind === 'client' && client ? client : null, created_by: m.id }).select('id').single();
+  if (error) return fail(error.code === '23505' ? 'A project with that name already exists. Pick it from the list.' : dbText(error));
+  if (m.role === 'lead') { // whoever adds a project is working on it
+    const { error: e2 } = await db().from('lead_projects').insert({ lead_id: m.id, project_id: data.id });
+    if (e2) { refresh(); return fail(dbText(e2)); }
+  }
+  await audit(m, 'project.create', `${name} · ${kindLabel(kind)}${kind === 'client' && client ? ` for ${client}` : ''}`);
+  refresh();
+  return ok(`${name} added`);
+}
+
+/** The CEO and the super admin keep the project list tidy: rename, re-classify, or archive what is finished. */
+export async function updateProject(id: number, patch: { name?: string; kind?: ProjectKind; client?: string | null; archived?: boolean }): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can change projects.');
+  const { data, error: e } = await db().from('projects').select('id, name, kind, client, archived').eq('id', Number(id)).maybeSingle();
+  if (e) return fail(dbText(e));
+  const p = data as Project | null;
+  if (!p) return fail('Project not found.');
+  const row: Partial<Project> = {};
+  const changes: string[] = [];
+  if (patch.name !== undefined) {
+    const name = str(patch.name);
+    if (!name || name.length > 80) return fail('Enter a project name (up to 80 characters).');
+    if (name !== p.name) { row.name = name; changes.push(`renamed to ${name}`); }
+  }
+  if (patch.kind !== undefined && patch.kind !== p.kind) {
+    if (!PROJECT_KINDS.includes(patch.kind)) return fail('Choose client project, internal project or internal tool.');
+    row.kind = patch.kind; changes.push(`now ${kindLabel(patch.kind).toLowerCase()}`);
+  }
+  const kind = row.kind ?? p.kind;
+  const client = kind === 'client' ? str(patch.client === undefined ? p.client : patch.client) || null : null;
+  if (client && client.length > 80) return fail('Keep the client name under 80 characters.');
+  if (client !== p.client) { row.client = client; changes.push(client ? `client ${client}` : 'client removed'); }
+  if (patch.archived !== undefined && !!patch.archived !== p.archived) { row.archived = !!patch.archived; changes.push(row.archived ? 'archived' : 'restored'); }
+  if (!changes.length) return ok();
+  const { error } = await db().from('projects').update(row).eq('id', p.id);
+  if (error) return fail(error.code === '23505' ? 'A project with that name already exists.' : dbText(error));
+  await audit(m, 'project.update', `${p.name}: ${changes.join(', ')}`);
+  refresh();
+  return ok(row.archived === true ? `${p.name} archived` : row.archived === false ? `${p.name} restored` : 'Project saved');
+}
+
+/** A lead says which projects they work on: their sprint targets are set against these. */
+export async function pickProject(projectId: number, on: boolean): Promise<ActionResult> {
+  const m = await me('lead');
+  if (!m) return fail('Only team leads pick projects.');
+  const id = Number(projectId);
+  if (on) {
+    const { data, error: e } = await db().from('projects').select('archived').eq('id', id).maybeSingle();
+    if (e) return fail(dbText(e));
+    if (!data || data.archived) return fail('Project not found.');
+    const { error } = await db().from('lead_projects').upsert({ lead_id: m.id, project_id: id }, { onConflict: 'lead_id,project_id', ignoreDuplicates: true });
+    if (error) return fail(dbText(error));
+  } else {
+    const { error } = await db().from('lead_projects').delete().eq('lead_id', m.id).eq('project_id', id);
+    if (error) return fail(dbText(error));
+  }
+  refresh();
+  return ok();
+}
+
+export async function addTarget(start: string, input: { projectId: number; milestone: Milestone; title: string }): Promise<ActionResult> {
+  const m = await me('lead');
+  if (!m) return fail('Only team leads have incentive sprints.');
+  const title = str(input?.title), projectId = Number(input?.projectId);
+  if (!title || title.length > 300) return fail('Describe the target in up to 300 characters.');
+  if (!MILESTONES.includes(input?.milestone)) return fail('Choose a milestone.');
+  const bad = await checkMyProject(m, projectId);
+  if (bad) return fail(bad);
+  const s = await ownSprint(m, String(start), true);
+  if (typeof s === 'string') return fail(s);
+  const { error } = await db().from('sprint_targets').insert({ sprint_id: s.id, project_id: projectId, milestone: input.milestone, title });
+  if (error) return fail(dbText(error));
+  refresh();
+  return ok();
+}
+
+/** Edit a target, tick it off (doneOn = its completion date, inside the sprint and not in the future) or untick it (null). */
+export async function updateTarget(id: number, patch: { projectId?: number; milestone?: Milestone; title?: string; doneOn?: string | null; evidence?: string }): Promise<ActionResult> {
+  const m = await me('lead');
+  if (!m) return fail('Only team leads have incentive sprints.');
+  const t = await ownTarget(m, id);
+  if (typeof t === 'string') return fail(t);
+  const row: Record<string, string | number | null> = {};
+  if (patch.title !== undefined) {
+    const title = str(patch.title);
+    if (!title || title.length > 300) return fail('Describe the target in up to 300 characters.');
+    row.title = title;
+  }
+  if (patch.milestone !== undefined) {
+    if (!MILESTONES.includes(patch.milestone)) return fail('Choose a milestone.');
+    row.milestone = patch.milestone;
+  }
+  if (patch.projectId !== undefined && Number(patch.projectId) !== t.project_id) {
+    const bad = await checkMyProject(m, Number(patch.projectId));
+    if (bad) return fail(bad);
+    row.project_id = Number(patch.projectId);
+  }
+  if (patch.evidence !== undefined) {
+    const evidence = str(patch.evidence);
+    if (evidence.length > 500) return fail('Keep the evidence under 500 characters.');
+    row.evidence = evidence || null;
+  }
+  if (patch.doneOn !== undefined) {
+    if (patch.doneOn !== null) {
+      const { today } = await getClock();
+      const from = t.sprint.starts_on, to = t.sprint.ends_on < today ? t.sprint.ends_on : today;
+      if (to < from) return fail(`This sprint starts on ${fmtDateShort(from)}.`);
+      if (!isDate(patch.doneOn) || patch.doneOn < from || patch.doneOn > to) return fail(`Pick a completion date from ${fmtDateShort(from)} to ${fmtDateShort(to)}.`);
+    }
+    row.done_on = patch.doneOn;
+  }
+  if (!Object.keys(row).length) return ok();
+  const { error } = await db().from('sprint_targets').update(row).eq('id', t.id);
+  if (error) return fail(dbText(error));
+  refresh();
+  return ok();
+}
+
+export async function deleteTarget(id: number): Promise<ActionResult> {
+  const m = await me('lead');
+  if (!m) return fail('Only team leads have incentive sprints.');
+  const t = await ownTarget(m, id);
+  if (typeof t === 'string') return fail(t);
+  const { error } = await db().from('sprint_targets').delete().eq('id', t.id);
+  if (error) return fail(dbText(error));
+  refresh();
+  return ok('Target removed');
+}
+
+/** The claim's own answers: the trainee KPI, additional team achievements, and blockers or approved exceptions. */
+export async function saveSprint(start: string, input: { trainee: TraineeKpi | null; extras: string; notes: string }): Promise<ActionResult> {
+  const m = await me('lead');
+  if (!m) return fail('Only team leads have incentive sprints.');
+  const trainee = input?.trainee ?? null;
+  if (trainee !== null && !TRAINEE_KPIS.includes(trainee)) return fail('Answer the trainee question.');
+  const extras = str(input?.extras), notes = str(input?.notes);
+  if (extras.length > 2000 || notes.length > 2000) return fail('Keep each answer under 2000 characters.');
+  const s = await ownSprint(m, String(start), true);
+  if (typeof s === 'string') return fail(s);
+  const { error } = await db().from('sprints').update({ trainee_kpi: trainee, extras: extras || null, notes: notes || null }).eq('id', s.id);
+  if (error) return fail(dbText(error));
+  refresh();
+  return ok('Saved');
+}
+
+export async function submitSprint(start: string): Promise<ActionResult> {
+  const m = await me('lead');
+  if (!m) return fail('Only team leads have incentive sprints.');
+  const s = await ownSprint(m, String(start), false);
+  if (typeof s === 'string') return fail(s);
+  const { today } = await getClock();
+  if (today < s.ends_on) return fail(`You can submit from ${fmtDateShort(s.ends_on)}, the sprint’s last day.`);
+  if (!s.trainee_kpi) return fail('Answer the trainee question and save before you submit.');
+  const { data: ts, error: e } = await db().from('sprint_targets').select('done_on').eq('sprint_id', s.id);
+  if (e) return fail(dbText(e));
+  const all = (ts ?? []) as { done_on: string | null }[];
+  const done = all.filter((t) => t.done_on).length;
+  if (!done && !s.extras) return fail('Mark a target done, or describe your team’s achievements, before you submit.');
+  const { data, error } = await db().from('sprints').update({ status: 'submitted', submitted_at: new Date().toISOString() })
+    .eq('id', s.id).in('status', ['open', 'returned']).select('id');
+  if (error) return fail(dbText(error));
+  if (!data?.length) return fail('This claim just changed. Reload the page and try again.');
+  await audit(m, 'sprint.submit', `${sprintName(s.starts_on)}, ${sprintRange(s.starts_on)}: ${done} of ${all.length} targets done`);
+  refresh();
+  return ok('Claim submitted for review');
+}
+
+/** Take a submitted claim back to edit it, until it is reviewed. */
+export async function withdrawSprint(start: string): Promise<ActionResult> {
+  const m = await me('lead');
+  if (!m) return fail('Only team leads have incentive sprints.');
+  const { data, error } = await db().from('sprints').update({ status: 'open', submitted_at: null })
+    .eq('lead_id', m.id).eq('starts_on', String(start)).eq('status', 'submitted').select('starts_on');
+  if (error) return fail(dbText(error));
+  if (!data?.length) return fail('Only a submitted claim that hasn’t been reviewed can be withdrawn.');
+  await audit(m, 'sprint.withdraw', `${sprintName(data[0].starts_on)}, ${sprintRange(data[0].starts_on)}`);
+  refresh();
+  return ok('Claim withdrawn. You can edit it again.');
+}
+
+/** The CEO or the super admin: approve an amount (up to the ₹5,000 cap) or return the claim with a note. An approved
+ *  claim can be reviewed again to correct it. */
+export async function reviewSprint(id: number, decision: 'approve' | 'return', amount: number | null, note: string): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can review claims.');
+  const { data, error: e } = await db().from('sprints').select('id, starts_on, status, lead:profiles!sprints_lead_id_fkey(name)').eq('id', Number(id)).maybeSingle();
+  if (e) return fail(dbText(e));
+  const s = data as unknown as { id: number; starts_on: string; status: SprintStatus; lead: { name: string } | null } | null;
+  if (!s) return fail('Claim not found.');
+  if (s.status !== 'submitted' && s.status !== 'approved') return fail('This claim is not waiting for a review.');
+  const text = str(note);
+  if (text.length > 1000) return fail('Keep the note under 1000 characters.');
+  let row: { status: SprintStatus; amount: number | null; review_note: string | null };
+  if (decision === 'approve') {
+    if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 0 || amount > SPRINT_CAP) return fail(`Enter a whole amount from ₹0 to ${inr(SPRINT_CAP)}.`);
+    row = { status: 'approved', amount, review_note: text || null };
+  } else if (decision === 'return') {
+    if (!text) return fail('Add a note so the lead knows what to change.');
+    row = { status: 'returned', amount: null, review_note: text };
+  } else return fail('Choose approve or return.');
+  const { data: saved, error } = await db().from('sprints').update({ ...row, reviewed_by: m.id, reviewed_at: new Date().toISOString() })
+    .eq('id', s.id).eq('status', s.status).select('id'); // only if nobody changed it since it was loaded
+  if (error) return fail(dbText(error));
+  if (!saved?.length) return fail('This claim just changed. Reload the page and try again.');
+  const who = s.lead?.name ?? 'Former lead';
+  const what = row.status === 'approved' ? `approved ${inr(row.amount as number)}` : 'returned';
+  await audit(m, 'sprint.review', `${who} · ${sprintName(s.starts_on)}, ${sprintRange(s.starts_on)}: ${what}${text ? ` · "${text.slice(0, 80)}"` : ''}`);
+  refresh();
+  return ok(row.status === 'approved' ? `Approved ${inr(row.amount as number)} for ${firstName(who)}` : `Returned to ${firstName(who)}`);
 }

@@ -1,17 +1,22 @@
 import 'server-only';
 import { adminClient } from './supabase';
-import { addDays } from './format';
-import type { Attendance, Division, Message, Profile, Task, Team } from './types';
+import { addDays, sprintBefore } from './format';
+import type { Attendance, Division, Message, Profile, Project, ProjectKind, Sprint, SprintTarget, Task, Team } from './types';
 
 const db = () => adminClient();
-type Res<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
+type DbError = { message: string; code?: string };
+type Res<T> = PromiseLike<{ data: T[] | null; error: DbError | null }>;
+
+/** A table that doesn't exist yet: its migration hasn't been run. Sprint loaders turn this into null. */
+class NotSetUp extends Error {}
+const dbError = (e: DbError) => (e.code === 'PGRST205' || e.code === '42P01' ? new NotSetUp(e.message) : new Error(e.message));
 
 /** Supabase caps a response at 1000 rows; page through so reports never silently truncate. */
 async function all<T>(build: (from: number, to: number) => Res<T>): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await build(from, from + 999);
-    if (error) throw new Error(error.message);
+    if (error) throw dbError(error);
     out.push(...(data ?? []));
     if (!data || data.length < 1000) return out;
   }
@@ -251,3 +256,109 @@ export async function messagesTo(userId: string, fromId?: string): Promise<Messa
   if (error) throw new Error(error.message);
   return (data as unknown as MsgRow[]).map(toMsg);
 }
+
+/* ---------------- incentive sprints ---------------- */
+/** Runs a sprint loader; null means the sprint tables don't exist yet (migration 20261208000000_sprints.sql). */
+async function ready<T>(load: () => Promise<T>): Promise<T | null> {
+  try {
+    return await load();
+  } catch (e) {
+    if (e instanceof NotSetUp) return null;
+    throw e;
+  }
+}
+
+const SPRINT_COLS = 'id, lead_id, starts_on, ends_on, trainee_kpi, extras, notes, status, submitted_at, reviewed_at, amount, review_note, reviewer:profiles!sprints_reviewed_by_fkey(name)';
+type SprintRow = Omit<Sprint, 'reviewer_name'> & { reviewer: { name: string } | null };
+const toSprint = ({ reviewer, ...s }: SprintRow): Sprint => ({ ...s, reviewer_name: reviewer?.name ?? null });
+
+const allProjects = () => all<Project>((a, b) =>
+  db().from('projects').select('id, name, kind, client, archived, created_by').order('name').range(a, b) as unknown as Res<Project>);
+const targetsOf = (sprintIds: number[]) => sprintIds.length
+  ? all<SprintTarget>((a, b) => db().from('sprint_targets').select('id, sprint_id, project_id, milestone, title, done_on, evidence')
+    .in('sprint_id', sprintIds).order('id').range(a, b) as unknown as Res<SprintTarget>)
+  : Promise.resolve([]);
+/** Sprints starting from `from` to the last sprint of `start`'s month: the KPI window plus the month's total. */
+const sprintsFrom = (from: string, start: string, leadId?: string) => all<SprintRow>((a, b) => {
+  let q = db().from('sprints').select(SPRINT_COLS).gte('starts_on', from).lte('starts_on', start.slice(0, 8) + '21');
+  if (leadId) q = q.eq('lead_id', leadId);
+  return q.order('id').range(a, b) as unknown as Res<SprintRow>;
+}).then((rows) => rows.map(toSprint));
+
+/** The five sprints ending with `start`, oldest first: "internal project progress within the last five consecutive sprints". */
+const lastFive = (start: string) => {
+  const w = [start];
+  while (w.length < 5) w.unshift(sprintBefore(w[0]));
+  return w;
+};
+/** The claim form's KPIs that the targets answer. `win` = one lead's targets across their last five sprints. */
+function kpisOf(sprintId: number | undefined, win: SprintTarget[], kindOf: Map<number, ProjectKind>) {
+  const done = win.filter((t) => t.done_on);
+  const internal = (t: SprintTarget) => kindOf.get(t.project_id) === 'internal' || kindOf.get(t.project_id) === 'tool';
+  const now = done.filter((t) => t.sprint_id === sprintId);
+  return { client: now.some((t) => kindOf.get(t.project_id) === 'client'), internal: now.some(internal), internal5: done.some(internal) };
+}
+export type SprintKpis = ReturnType<typeof kpisOf>;
+const approvedIn = (sprints: Sprint[], month: string) =>
+  sprints.filter((s) => s.status === 'approved' && s.starts_on.startsWith(month)).reduce((n, s) => n + (s.amount ?? 0), 0);
+
+/** One lead's sprint: their projects, the claim and its targets, the KPIs, the month's approved total and recent claims. */
+export const leadSprint = (leadId: string, start: string) => ready(async () => {
+  const win = lastFive(start);
+  const [projects, picks, sprints, recent] = await Promise.all([
+    allProjects(),
+    all<{ project_id: number }>((a, b) => db().from('lead_projects').select('project_id').eq('lead_id', leadId).order('id').range(a, b) as unknown as Res<{ project_id: number }>),
+    sprintsFrom(win[0], start, leadId),
+    all<SprintRow>(() => db().from('sprints').select(SPRINT_COLS).eq('lead_id', leadId).order('starts_on', { ascending: false }).limit(6) as unknown as Res<SprintRow>),
+  ]);
+  const targets = await targetsOf(sprints.filter((s) => s.starts_on <= start).map((s) => s.id));
+  const sprint = sprints.find((s) => s.starts_on === start) ?? null;
+  return {
+    projects,
+    picked: picks.map((p) => p.project_id),
+    sprint,
+    targets: targets.filter((t) => t.sprint_id === sprint?.id),
+    kpis: kpisOf(sprint?.id, targets, new Map(projects.map((p) => [p.id, p.kind]))),
+    monthTotal: approvedIn(sprints, start.slice(0, 7)),
+    history: recent.map(toSprint),
+  };
+});
+export type LeadSprint = NonNullable<Awaited<ReturnType<typeof leadSprint>>>;
+
+/** The CEO's board: every active lead's claim for one sprint, every claim waiting for review, and all projects with their leads. */
+export const sprintBoard = (start: string) => ready(async () => {
+  const win = lastFive(start);
+  type QueueRow = SprintRow & { lead: { name: string; avatar_url: string | null } | null };
+  const [leads, teams, projects, picks, sprints, queue] = await Promise.all([
+    all<Person>((a, b) => db().from('profiles').select('id, name, username, role, division, team_id, avatar_url')
+      .eq('active', true).eq('role', 'lead').order('name').range(a, b) as unknown as Res<Person>),
+    allTeams(),
+    allProjects(),
+    all<{ lead_id: string; project_id: number }>((a, b) => db().from('lead_projects').select('lead_id, project_id').order('id').range(a, b) as unknown as Res<{ lead_id: string; project_id: number }>),
+    sprintsFrom(win[0], start),
+    all<QueueRow>((a, b) => db().from('sprints').select(`${SPRINT_COLS}, lead:profiles!sprints_lead_id_fkey(name, avatar_url)`)
+      .eq('status', 'submitted').order('submitted_at').order('id').range(a, b) as unknown as Res<QueueRow>),
+  ]);
+  const inWin = sprints.filter((s) => s.starts_on <= start);
+  const targets = await targetsOf(inWin.map((s) => s.id));
+  const kindOf = new Map(projects.map((p) => [p.id, p.kind]));
+  const teamOf = new Map(teams.filter((t) => t.lead_id).map((t) => [t.lead_id as string, t.name]));
+  const byId = new Map(leads.map((l) => [l.id, l]));
+  return {
+    rows: leads.map((lead) => {
+      const ids = new Set(inWin.filter((s) => s.lead_id === lead.id).map((s) => s.id));
+      const win5 = targets.filter((t) => ids.has(t.sprint_id));
+      const sprint = inWin.find((s) => s.lead_id === lead.id && s.starts_on === start) ?? null;
+      const now = win5.filter((t) => t.sprint_id === sprint?.id);
+      return {
+        lead, team: teamOf.get(lead.id) ?? null, sprint,
+        targets: now.length, done: now.filter((t) => t.done_on).length,
+        kpis: kpisOf(sprint?.id, win5, kindOf),
+        monthTotal: approvedIn(sprints.filter((s) => s.lead_id === lead.id), start.slice(0, 7)),
+      };
+    }),
+    queue: queue.map(({ lead, ...s }) => ({ sprint: toSprint(s), name: lead?.name ?? 'Former lead', avatar: lead?.avatar_url ?? null })),
+    projects: projects.map((p) => ({ ...p, leads: picks.filter((x) => x.project_id === p.id).flatMap((x) => byId.get(x.lead_id) ?? []) })),
+  };
+});
+export type SprintBoard = NonNullable<Awaited<ReturnType<typeof sprintBoard>>>;

@@ -23,7 +23,7 @@ export const getMe = cache(async (): Promise<Profile | null> => {
 /** "Today" and the timezone come from the database, so punches, pages and reports always agree. */
 export const getClock = cache(async (): Promise<Clock> => {
   const { data, error } = await adminClient().rpc('company_clock'); // one round trip
-  if (error) throw new Error(`Database not ready: ${error.message}. Did you run all three migrations?`);
+  if (error) throw new Error(`Database not ready: ${error.message}. Did you run every file in supabase/migrations/ (or supabase/setup-all.sql)?`);
   return data as Clock;
 });
 
