@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import { getClock, requireRole } from '@/lib/session';
 import { currentAttendance, missedPunchOut, openMessages, personHistory, profileById, teamById } from '@/lib/data';
 import { dur, fmtDateCaps, fmtTime, firstName, greeting, workedMs } from '@/lib/format';
-import { Shell } from '@/components/shell';
 import { InboxCard, PunchButton, TaskBoard } from '@/components/client';
 import { Avatar, DayChecklist, Icon, PageHead, RoleChip, RoleGuide, Sparkline, Stars, Stat, rating } from '@/components/views';
 
@@ -11,10 +10,10 @@ export const metadata: Metadata = { title: 'Today' };
 export default async function TodayPage() {
   const me = await requireRole('employee', 'intern');
   const { today, tz } = await getClock();
-  const [cur, hist, team] = await Promise.all([
-    currentAttendance(me.id, today), personHistory(me.id, today, 30), me.team_id ? teamById(me.team_id) : null,
+  const [cur, hist, team, inbox] = await Promise.all([
+    currentAttendance(me.id, today), personHistory(me.id, today, 30), me.team_id ? teamById(me.team_id) : null, openMessages(me.id),
   ]);
-  const [missed, lead, inbox] = await Promise.all([missedPunchOut(me.id, today, cur?.id), team?.lead_id ? profileById(team.lead_id) : null, openMessages(me.id)]);
+  const [missed, lead] = await Promise.all([missedPunchOut(me.id, today, cur?.id), team?.lead_id ? profileById(team.lead_id) : null]);
   const tasks = hist!.days.find((d) => d.date === today)?.tasks ?? [];
   const state = !cur ? 'out' : cur.punch_out ? 'done' : 'in';
   // Phone week strip: a dot on days you punched in; earlier days open that day in your history.
@@ -24,7 +23,7 @@ export default async function TodayPage() {
   };
 
   return (
-    <Shell me={me} active="/today">
+    <>
       <PageHead title={`${greeting(tz)}, ${firstName(me.name)}`} sub={fmtDateCaps(today)} today={today} week={week} right={<span className="head-chips"><RoleChip role={me.role} division={me.division} />{team && <span className="chip">{team.name}</span>}</span>} />
       {missed && <p className="banner"><Icon name="clock" size={16} />You did not punch out on {missed}. Let your team lead know.</p>}
 
@@ -78,6 +77,6 @@ export default async function TodayPage() {
         </section>
       </div>
       <RoleGuide role={me.role} division={me.division} />
-    </Shell>
+    </>
   );
 }

@@ -3,7 +3,6 @@ import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
 import { attendanceFor, currentAttendance, leadTeam, missedPunchOut, openMessages, tasksFor, teamMembers } from '@/lib/data';
 import { addDays, attLine, avgRating, isDate, plural, workedMs } from '@/lib/format';
-import { Shell } from '@/components/shell';
 import { InboxCard, MessageComposer, RateQueue, TaskBoard } from '@/components/client';
 import { Avatar, DayChecklist, DivisionBadge, Icon, PageHead, RoleChip, RoleGuide, Stars, Timeline, dayLabel, rating } from '@/components/views';
 
@@ -14,16 +13,16 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
   const { today, tz } = await getClock();
   const q = (await searchParams).date;
   const date = isDate(q) && q <= today ? q : today;
-  const team = await leadTeam(me.id);
+  // three round trips instead of four: the lead's own punch and inbox load with the team, everything else after the members
+  const [team, cur, inbox] = await Promise.all([leadTeam(me.id), currentAttendance(me.id, today), openMessages(me.id)]);
   const members = team ? await teamMembers(team.id) : [];
   const ids = [me.id, ...members.map((m) => m.id)];
-  const [tasks, att, cur] = await Promise.all([tasksFor(ids, date, date), attendanceFor(ids, date, date), currentAttendance(me.id, today)]);
   const memberIds = members.map((m) => m.id);
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
   // Two weeks of the team's tasks feed the rating queue; the last 7 days feed the weekly summary.
-  const [missed, inbox, recent, att7] = await Promise.all([
-    missedPunchOut(me.id, today, cur?.id), openMessages(me.id),
-    memberIds.length ? tasksFor(memberIds, addDays(today, -13), today) : [], memberIds.length ? attendanceFor(memberIds, week[0], today) : []
+  const [tasks, att, missed, recent, att7] = await Promise.all([
+    tasksFor(ids, date, date), attendanceFor(ids, date, date), missedPunchOut(me.id, today, cur?.id),
+    memberIds.length ? tasksFor(memberIds, addDays(today, -13), today) : [], memberIds.length ? attendanceFor(memberIds, week[0], today) : [],
   ]);
   const nameOf = new Map(members.map((m) => [m.id, m.name]));
   const queue = recent.filter((t) => t.rating == null).sort((a, b) => b.date.localeCompare(a.date) || a.id - b.id)
@@ -42,7 +41,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
   const unrated = tasks.filter((t) => t.user_id !== me.id && t.rating == null).length;
 
   return (
-    <Shell me={me} active="/team">
+    <>
       <PageHead title={team?.name ?? 'My team'} date={date} today={today} basePath="/team"
         right={<span className="head-chips"><RoleChip role={me.role} division={me.division} />{team && <><DivisionBadge d={team.division} long /><span className="chip solid">{plural(members.length, 'member')}</span>{queue.length > 0 && <a className="chip" href="#to-rate">{plural(queue.length, 'task')} to rate</a>}<a className="chip" href={`/api/export?from=${addDays(today, -29)}`} download><Icon name="download" size={14} />Team CSV</a></>}</span>} />
       {missed && <p className="banner"><Icon name="clock" size={16} />You did not punch out on {missed}. Tell the super admin if the hours matter.</p>}
@@ -129,6 +128,6 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
         ]} />
       )}
       <RoleGuide role={me.role} division={me.division} />
-    </Shell>
+    </>
   );
 }

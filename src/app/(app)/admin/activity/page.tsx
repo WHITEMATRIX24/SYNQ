@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import { getClock, requireRole } from '@/lib/session';
 import { auditLog } from '@/lib/data';
 import { fmtStamp } from '@/lib/format';
-import { Shell } from '@/components/shell';
 import { Avatar, Icon, PageHead } from '@/components/views';
 
 export const metadata: Metadata = { title: 'Activity log' };
@@ -15,10 +14,10 @@ const LABEL: Record<string, string> = {
 };
 
 export default async function ActivityPage() {
-  const me = await requireRole('superadmin');
+  await requireRole('superadmin');
   const [{ tz }, log] = await Promise.all([getClock(), auditLog()]);
   return (
-    <Shell me={me} active="/admin/activity">
+    <>
       <PageHead back={{ href: '/admin', label: 'Control room' }} title="Activity" sub="The latest 300 changes to people, teams, ratings and incentive claims"
         right={<a className="pill dark" href="/api/backup" download title="Every table as JSON. The free Supabase plan has no downloadable backups, so save one weekly.">
           <span className="circle xs light"><Icon name="download" size={14} /></span>Download backup</a>} />
@@ -35,6 +34,6 @@ export default async function ActivityPage() {
           </ol>
         ) : <p className="empty">Nothing yet. Changes made by the super admin and leads show up here.</p>}
       </section>
-    </Shell>
+    </>
   );
 }

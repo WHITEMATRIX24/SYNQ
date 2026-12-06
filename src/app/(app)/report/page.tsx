@@ -4,7 +4,6 @@ import { getClock, requireRole } from '@/lib/session';
 import { companyOverview, tasksFor } from '@/lib/data';
 import { DIVISIONS, avgRating, divisionName, dur, fmtDateLong, fmtTimeExact, isDate, isDivision, personLabel, plural, workedMs } from '@/lib/format';
 import type { Division, Task } from '@/lib/types';
-import { Shell } from '@/components/shell';
 import { CeoReact, PrintButton } from '@/components/client';
 import { Avatar, DivisionBadge, Icon, PageHead, Segmented, Stars, Stat, rating, withQuery } from '@/components/views';
 
@@ -13,7 +12,7 @@ export const metadata: Metadata = { title: 'Daily report' };
 type Row = Awaited<ReturnType<typeof companyOverview>>['everyone'][number];
 
 export default async function ReportPage({ searchParams }: PageProps<'/report'>) {
-  const me = await requireRole('admin', 'superadmin');
+  await requireRole('admin', 'superadmin');
   const { today, tz } = await getClock();
   const sp = await searchParams;
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today;
@@ -69,7 +68,7 @@ export default async function ReportPage({ searchParams }: PageProps<'/report'>)
 
   const shown: Division[] = div ? [div] : DIVISIONS;
   return (
-    <Shell me={me} active="/report">
+    <>
       <PageHead title="Daily report" date={date} today={today} basePath="/report" keep={{ div }}
         right={<span className="head-chips no-print">
           <Segmented active={div === 'tech' ? 'Tech' : div === 'bd' ? 'BD' : 'All'} items={[
@@ -126,6 +125,6 @@ export default async function ReportPage({ searchParams }: PageProps<'/report'>)
           </section>
         );
       })}
-    </Shell>
+    </>
   );
 }

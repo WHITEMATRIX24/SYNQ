@@ -3,7 +3,6 @@ import { notFound, redirect } from 'next/navigation';
 import { getClock, requireRole } from '@/lib/session';
 import { leadTeam, messagesTo, personHistory } from '@/lib/data';
 import { isMemberRole, isWorkerRole } from '@/lib/format';
-import { Shell } from '@/components/shell';
 import { HistoryView, RANGES, pickRange } from '@/components/history';
 import { MessageComposer, SentMessages } from '@/components/client';
 import { NavLink } from '@/components/nav-link';
@@ -18,10 +17,12 @@ export default async function PersonPage({ params, searchParams }: PageProps<'/p
   if (isMemberRole(me.role)) redirect('/today');
   const { today, tz } = await getClock();
   const range = pickRange((await searchParams).days);
-  const h = /^[0-9a-f-]{36}$/i.test(id) ? await personHistory(id, today, RANGES[range]) : null;
+  const [h, mine] = await Promise.all([
+    /^[0-9a-f-]{36}$/i.test(id) ? personHistory(id, today, RANGES[range]) : null,
+    me.role === 'lead' ? leadTeam(me.id) : null, // a lead may only open their own team members
+  ]);
   if (!h || h.person.role === 'superadmin') notFound();
   if (me.role === 'lead') {
-    const mine = await leadTeam(me.id); // a lead may only open their own team members
     if (!mine || !isMemberRole(h.person.role) || h.person.team_id !== mine.id) redirect('/team');
   }
   const active = me.role === 'lead' ? '/team' : me.role === 'admin' ? '/people' : '/admin/people';
@@ -32,7 +33,7 @@ export default async function PersonPage({ params, searchParams }: PageProps<'/p
   const grades = me.role === 'superadmin' || me.role === 'lead' || (me.role === 'admin' && h.person.role === 'lead');
   const sent = reachable ? await messagesTo(h.person.id, me.role === 'lead' ? me.id : undefined) : [];
   return (
-    <Shell me={me} active={active}>
+    <>
       <HistoryView h={h} today={today} tz={tz} range={range} basePath={`/people/${id}`} title={h.person.name}
         graderId={grades ? me.id : undefined} noDelete={me.role === 'admin'} reactorId={ceo ? me.id : undefined}
         back={{ href: active, label: me.role === 'lead' ? 'My team' : me.role === 'admin' ? 'People & ratings' : 'People' }}>
@@ -54,6 +55,6 @@ export default async function PersonPage({ params, searchParams }: PageProps<'/p
           </div>
         )}
       </HistoryView>
-    </Shell>
+    </>
   );
 }

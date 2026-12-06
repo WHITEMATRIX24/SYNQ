@@ -3,13 +3,12 @@ import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
 import { companyOverview } from '@/lib/data';
 import { attLine, isDivision, personLabel } from '@/lib/format';
-import { Shell } from '@/components/shell';
 import { Avatar, DivisionBadge, Icon, PageHead, Segmented, Stars, rating, withQuery } from '@/components/views';
 
 export const metadata: Metadata = { title: 'People & ratings' };
 
 export default async function PeoplePage({ searchParams }: PageProps<'/people'>) {
-  const me = await requireRole('admin', 'superadmin');
+  await requireRole('admin', 'superadmin');
   const { today, tz } = await getClock();
   const sp = await searchParams;
   const q = typeof sp.q === 'string' ? sp.q.trim().toLowerCase() : '';
@@ -22,7 +21,7 @@ export default async function PeoplePage({ searchParams }: PageProps<'/people'>)
     .sort((a, b) => (b.avg30 ?? -1) - (a.avg30 ?? -1) || a.name.localeCompare(b.name));
 
   return (
-    <Shell me={me} active="/people">
+    <>
       <PageHead title="People" sub={q ? <>Results for “{q}” · <Link href="/people">clear</Link></> : `${people.length} people · sorted by 30-day rating`}
         right={<span className="head-chips">
           <Segmented active={div === 'tech' ? 'Tech' : div === 'bd' ? 'BD' : 'All'} items={[
@@ -57,6 +56,6 @@ export default async function PeoplePage({ searchParams }: PageProps<'/people'>)
           </div>
         ) : <p className="empty">{q ? 'Nobody matches that search.' : 'No people yet.'}</p>}
       </section>
-    </Shell>
+    </>
   );
 }

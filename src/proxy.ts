@@ -17,9 +17,22 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
-  await supabase.auth.getClaims();
+  const { data } = await supabase.auth.getClaims();
+  // Signed out on an app page: straight to its door with a real redirect, before the page's loading skeleton
+  // streams (a redirect from inside a streamed page only lands after a flash). /admin itself is a door.
+  const path = request.nextUrl.pathname;
+  if (!data?.claims && APP_PAGE.test(path)) {
+    const url = request.nextUrl.clone();
+    url.pathname = path.startsWith('/admin') ? '/admin' : '/login';
+    url.search = '';
+    const to = NextResponse.redirect(url);
+    response.cookies.getAll().forEach((c) => to.cookies.set(c)); // keep any session cookie changes
+    return to;
+  }
   return response;
 }
+
+const APP_PAGE = /^\/(dashboard|today|team|history|people|report|sprints?|admin\/.+)(\/|$)/;
 
 export const config = {
   matcher: ['/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)'],

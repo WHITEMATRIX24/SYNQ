@@ -1,4 +1,5 @@
 import 'server-only';
+import { cache } from 'react';
 import { adminClient } from './supabase';
 import { addDays, sprintBefore } from './format';
 import type { Attendance, Division, Message, Profile, Project, ProjectKind, Sprint, SprintTarget, Task, Team } from './types';
@@ -53,12 +54,13 @@ export async function attendanceFor(userIds: string[] | null, from: string, to: 
 }
 
 /** Attendance row that is "current" for punching: today's, or an overnight one still open. */
-export async function currentAttendance(userId: string, today: string): Promise<Attendance | null> {
+// cached per request: the top bar's punch button and the page ask for the same row
+export const currentAttendance = cache(async (userId: string, today: string): Promise<Attendance | null> => {
   const rows = await attendanceFor([userId], addDays(today, -1), today);
   return rows.find((r) => r.date === today)
     ?? rows.find((r) => !r.punch_out && Date.now() - Date.parse(r.punch_in) < 16 * 36e5)
     ?? null;
-}
+});
 export async function missedPunchOut(userId: string, today: string, currentId?: number) {
   const rows = await attendanceFor([userId], addDays(today, -7), addDays(today, -1));
   return rows.filter((r) => !r.punch_out && r.id !== currentId).at(-1)?.date ?? null;
@@ -243,11 +245,12 @@ type MsgRow = Omit<Message, 'from_name'> & { sender: { name: string } | null };
 const toMsg = ({ sender, ...m }: MsgRow): Message => ({ ...m, from_name: sender?.name ?? null });
 
 /** What someone still has to act on: open to-dos and notes not yet dismissed, newest first. */
-export async function openMessages(userId: string): Promise<Message[]> {
+// cached per request: the notifier and the page's inbox card read the same list
+export const openMessages = cache(async (userId: string): Promise<Message[]> => {
   const { data, error } = await db().from('messages').select(MSG_COLS).eq('to_id', userId).is('done_at', null).order('created_at', { ascending: false }).limit(50);
   if (error) throw new Error(error.message);
   return (data as unknown as MsgRow[]).map(toMsg);
-}
+});
 /** Messages sent to one person, newest first: all of them for the CEO, only their own for a lead. */
 export async function messagesTo(userId: string, fromId?: string): Promise<Message[]> {
   let q = db().from('messages').select(MSG_COLS).eq('to_id', userId);

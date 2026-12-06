@@ -29,6 +29,7 @@ export const getClock = cache(async (): Promise<Clock> => {
 
 /** Use at the top of every page: sends people who don't belong to the right place. */
 export async function requireRole(...roles: Role[]): Promise<Profile> {
+  getClock().catch(() => {}); // every app page asks for the clock next: start it now, alongside the sign-in check
   const me = await getMe();
   if (!me) redirect(roles.length === 1 && roles[0] === 'superadmin' ? '/admin' : '/login');
   if (!roles.includes(me.role)) redirect(homeFor(me.role));

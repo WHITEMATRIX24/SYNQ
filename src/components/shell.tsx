@@ -1,17 +1,17 @@
 // The app frame from the reference: frosted outer frame, white icon sidebar, black circular top-bar tools.
 import Link from 'next/link';
-import { ViewTransition, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { getClock } from '@/lib/session';
 import { currentAttendance, openMessages } from '@/lib/data';
 import { isWorkerRole, personLabel } from '@/lib/format';
 import type { Profile, Role } from '@/lib/types';
 import { Arrival, LiveClock, Notifier, PunchButton, Settings, ThemeToggle } from './client';
 import { Avatar, Backdrop, Icon } from './views';
-import { NavLink } from './nav-link';
+import { PageSwap, SideNav, type NavItem } from './shell-nav';
 import { PoweredBy, SynqMark } from './brand';
 
 // `short` is the label under the icon in the phone tab bar; `label` is the desktop tooltip.
-export const NAV: Record<Role, { href: string; label: string; icon: string; short?: string }[]> = {
+export const NAV: Record<Role, NavItem[]> = {
   superadmin: [
     { href: '/admin', label: 'Overview', icon: 'grid' },
     { href: '/admin/teams', label: 'Teams', icon: 'team' },
@@ -40,7 +40,8 @@ export const NAV: Record<Role, { href: string; label: string; icon: string; shor
   ],
 };
 
-export async function Shell({ me, active, children }: { me: Profile; active: string; children: ReactNode }) {
+/** The app frame, rendered once by the (app) layout: it stays on screen while pages change inside it. */
+export async function Shell({ me, children }: { me: Profile; children: ReactNode }) {
   const { today, tz } = await getClock();
   const punches = isWorkerRole(me.role);
   const [att, inbox] = punches ? await Promise.all([currentAttendance(me.id, today), openMessages(me.id)]) : [null, []];
@@ -56,16 +57,9 @@ export async function Shell({ me, active, children }: { me: Profile; active: str
           <Link href={NAV[me.role][0].href} className="side-brand" aria-label="Synq home">
             <span className="logo"><SynqMark size={32} /></span><span className="side-word" aria-hidden="true">synq</span>
           </Link>
-          <nav className="side-nav" aria-label="Main">
-            {NAV[me.role].map((n) => (
-              <NavLink key={n.href} href={n.href} className={`side-link${active === n.href ? ' on' : ''}`} aria-current={active === n.href ? 'page' : undefined} title={n.label}>
-                {/* one named pill: on navigation it glides from the old item to the new one */}
-                {active === n.href && <ViewTransition name="side-pill" share="pill-morph" default="none"><span className="side-pill" aria-hidden="true" /></ViewTransition>}
-                <Icon name={n.icon} size={20} /><span className="side-label">{n.label}</span><span className="side-short" aria-hidden="true">{n.short ?? n.label}</span>
-              </NavLink>
-            ))}
+          <SideNav items={NAV[me.role]} role={me.role}>
             <Settings userId={me.id} name={me.name} role={personLabel(me.role, me.division)} username={me.username} avatar={me.avatar_url} />
-          </nav>
+          </SideNav>
         </aside>
 
         <main className="main">
@@ -92,9 +86,7 @@ export async function Shell({ me, active, children }: { me: Profile; active: str
             </div>
           </header>
           {punches && <Notifier initial={inbox.filter((m) => !m.read_at)} />}
-          <ViewTransition key={active} enter="page-in" exit="page-out" default="none">
-            <div className="content">{children}</div>
-          </ViewTransition>
+          <PageSwap items={NAV[me.role]} role={me.role}>{children}</PageSwap>
           <footer className="app-foot"><PoweredBy /></footer>
         </main>
       </div>
