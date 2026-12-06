@@ -18,8 +18,9 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: '#e6e6e9', viewportFit: 'cover' }; // the toggle updates it when someone picks dark
 
 // Light is the default; dark only if the person chose it. Applied before paint so a dark-mode user never sees a white flash.
-// Then the loading screen: it plays on the first page load in an hour (so not on every new tab), never without JS.
-const themeScript = `try{var d=document.documentElement;if(localStorage.getItem('synq-theme')==='dark'){d.dataset.theme='dark';document.addEventListener('DOMContentLoaded',function(){var m=document.querySelector('meta[name=theme-color]');if(m)m.content='#09090a'})}var n=Date.now();if(n-(+localStorage.getItem('synq-splash')||0)>36e5){localStorage.setItem('synq-splash',''+n);d.dataset.splash='on'}}catch(e){}`;
+// Then the loading screen: it plays every time the app is opened (a new tab, a reload, the home-screen icon), signed
+// in or not, never without JS. Moving between pages inside the app never replays it: this only runs on a full load.
+const themeScript = `var d=document.documentElement;d.dataset.splash='on';try{if(localStorage.getItem('synq-theme')==='dark'){d.dataset.theme='dark';document.addEventListener('DOMContentLoaded',function(){var m=document.querySelector('meta[name=theme-color]');if(m)m.content='#09090a'})}}catch(e){}`;
 
 // Every page is per-user and the Supabase keys may only exist at runtime, so never prerender.
 export default async function RootLayout({ children }: LayoutProps<'/'>) {

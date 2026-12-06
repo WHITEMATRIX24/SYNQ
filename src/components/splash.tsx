@@ -1,6 +1,6 @@
 // The loading screen. The White Matrix logo builds tile by tile, the tiles fall into one tile, and the Synq mark
 // spins in around it: Synq, made of White Matrix. Server-rendered so it paints with the first HTML. The head script
-// in the root layout decides whether it plays (at most once an hour); <SplashGate/> lifts it.
+// in the root layout turns it on for every full page load; <SplashGate/> lifts it.
 // Every moving part is an HTML box animated on transform and opacity only, so the compositor runs it and a busy
 // main thread (hydration) can't make it stutter. Positions are in the logo's own 723 × 411 units; CSS does the maths.
 import type { CSSProperties } from 'react';
