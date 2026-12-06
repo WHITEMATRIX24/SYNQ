@@ -1,11 +1,10 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
-import { attendanceFor, currentAttendance, leadSprint, leadTeam, missedPunchOut, openMessages, tasksFor, teamMembers } from '@/lib/data';
-import { addDays, attLine, avgRating, isDate, plural, sprintOf, workedMs } from '@/lib/format';
+import { attendanceFor, currentAttendance, leadTeam, missedPunchOut, openMessages, tasksFor, teamMembers } from '@/lib/data';
+import { addDays, attLine, avgRating, isDate, plural, workedMs } from '@/lib/format';
 import { Shell } from '@/components/shell';
 import { InboxCard, MessageComposer, RateQueue, TaskBoard } from '@/components/client';
-import { SprintCard } from '@/components/sprint';
 import { Avatar, DayChecklist, DivisionBadge, Icon, PageHead, RoleChip, RoleGuide, Stars, Timeline, dayLabel, rating } from '@/components/views';
 
 export const metadata: Metadata = { title: 'My team' };
@@ -22,10 +21,9 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
   const memberIds = members.map((m) => m.id);
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
   // Two weeks of the team's tasks feed the rating queue; the last 7 days feed the weekly summary.
-  const [missed, inbox, recent, att7, sprint] = await Promise.all([
+  const [missed, inbox, recent, att7] = await Promise.all([
     missedPunchOut(me.id, today, cur?.id), openMessages(me.id),
-    memberIds.length ? tasksFor(memberIds, addDays(today, -13), today) : [], memberIds.length ? attendanceFor(memberIds, week[0], today) : [],
-    leadSprint(me.id, sprintOf(today).start),
+    memberIds.length ? tasksFor(memberIds, addDays(today, -13), today) : [], memberIds.length ? attendanceFor(memberIds, week[0], today) : []
   ]);
   const nameOf = new Map(members.map((m) => [m.id, m.name]));
   const queue = recent.filter((t) => t.rating == null).sort((a, b) => b.date.localeCompare(a.date) || a.id - b.id)
@@ -50,7 +48,6 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
       {missed && <p className="banner"><Icon name="clock" size={16} />You did not punch out on {missed}. Tell the super admin if the hours matter.</p>}
 
       <InboxCard items={inbox} />
-      {sprint && <SprintCard data={sprint} today={today} />}
       {!team ? (
         <section className="card empty-card">
           <h2>No team assigned yet</h2>

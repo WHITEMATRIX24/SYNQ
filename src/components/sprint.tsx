@@ -13,7 +13,6 @@ const sprintHref = (path: string, start: string, today: string) => withQuery(pat
 /** Days left in a sprint, today included: all of it before it starts, 0 once it has ended. */
 const daysLeftIn = (start: string, today: string) =>
   Math.max(0, Math.round((Date.parse(sprintOf(start).end) - Date.parse(today < start ? start : today)) / 864e5) + 1);
-const daysLeft = (n: number) => (n === 1 ? 'day left' : 'days left');
 const when = (start: string, today: string) => {
   const s = sprintOf(start);
   if (today < start) return `Starts ${fmtDateShort(start)}`;
@@ -83,6 +82,9 @@ export function SprintView({ data, lead, start, today, tz, mode, path, back }: {
   const done = targets.filter((t) => t.done_on).length;
   const first = lead.name.split(' ')[0];
   const mine = data.projects.filter((p) => data.picked.includes(p.id));
+  // looking at this sprint: a nudge while the last sprint's claim is unsent (the lead's own page only)
+  const prev = sprintBefore(start);
+  const unsent = mode === 'lead' && start === sprintOf(today).start ? data.history.find((x) => x.starts_on === prev && (x.status === 'open' || x.status === 'returned')) : undefined;
   // the same rules submitSprint() checks, said up front
   const blocker = today < s.end ? `You can submit from ${fmtDateShort(s.end)}, the sprint’s last day.`
     : !sprint ? 'Add the targets you reached in this sprint first.'
@@ -97,6 +99,11 @@ export function SprintView({ data, lead, start, today, tz, mode, path, back }: {
           <span className="chip">Claim due {fmtDateShort(s.due)}</span>
           <SprintNav start={start} today={today} path={path} />
         </span>} />
+      {unsent && (
+        <NavLink className="claim-hint link" href={sprintHref(path, prev, today)}>
+          <Icon name="clock" size={15} />Your {sprintName(prev)} claim ({sprintRange(prev)}) {unsent.status === 'returned' ? 'was returned for changes' : today === sprintOf(prev).due ? 'is due today' : 'isn’t submitted yet'}.
+        </NavLink>
+      )}
       {status === 'returned' && sprint?.review_note && (
         <p className="banner note"><Icon name="note" size={16} />Returned{sprint.reviewer_name ? ` by ${sprint.reviewer_name}` : ''}: {sprint.review_note}</p>
       )}
@@ -198,53 +205,6 @@ function History({ items, start, today, path }: { items: Sprint[]; start: string
         </li>
       ))}
     </ul>
-  );
-}
-
-/* ---------------- summary cards ---------------- */
-/** On a lead's team page: this sprint at a glance, and a nudge while the last sprint's claim is unsent. */
-export function SprintCard({ data, today }: { data: LeadSprint; today: string }) {
-  const start = sprintOf(today).start, prev = sprintBefore(start);
-  const done = data.targets.filter((t) => t.done_on).length;
-  const met = [data.kpis.client, data.kpis.internal, data.kpis.internal5, data.sprint?.trainee_kpi === 'yes' || data.sprint?.trainee_kpi === 'exception'].filter(Boolean).length;
-  const unsent = data.history.find((x) => x.starts_on === prev && (x.status === 'open' || x.status === 'returned'));
-  return (
-    <section className="card sprint-card span-all">
-      <div className="card-head">
-        <h2><Icon name="target" size={18} /> Incentive sprint</h2>
-        <NavLink className="chip" href="/sprint">{sprintName(start)} · {when(start, today)}<Icon name="arrow" size={14} /></NavLink>
-      </div>
-      <div className="div-stats">
-        <span><b>{done}<small>/{data.targets.length}</small></b><span className="muted">targets done</span></span>
-        <span><b>{met}<small>/4</small></b><span className="muted">KPIs met</span></span>
-        <span><b>{daysLeftIn(start, today)}</b><span className="muted">{daysLeft(daysLeftIn(start, today))}</span></span>
-        <span><b>{inr(data.monthTotal)}</b><span className="muted">approved in {monthYear(start).split(' ')[0]}</span></span>
-      </div>
-      {unsent && (
-        <NavLink className="claim-hint link" href={sprintHref('/sprint', prev, today)}>
-          <Icon name="clock" size={15} />Your {sprintName(prev)} claim ({sprintRange(prev)}) {unsent.status === 'returned' ? 'was returned for changes' : today === sprintOf(prev).due ? 'is due today' : 'isn’t submitted yet'}.
-        </NavLink>
-      )}
-    </section>
-  );
-}
-
-/** On the CEO's and super admin's dashboards: claims waiting for review and how the leads' sprint is going. */
-export function SprintPulse({ board, today }: { board: SprintBoard; today: string }) {
-  const start = sprintOf(today).start;
-  return (
-    <section className="card sprint-card span-all">
-      <div className="card-head">
-        <h2><Icon name="target" size={18} /> Incentive sprints</h2>
-        <NavLink className={`chip${board.queue.length ? ' solid' : ''}`} href="/sprints">{board.queue.length ? `${plural(board.queue.length, 'claim')} to review` : 'Open the board'}<Icon name="arrow" size={14} /></NavLink>
-      </div>
-      <div className="div-stats">
-        <span><b>{board.queue.length}</b><span className="muted">waiting for review</span></span>
-        <span><b>{board.rows.filter((r) => r.targets > 0).length}<small>/{board.rows.length}</small></b><span className="muted">leads with targets</span></span>
-        <span><b>{board.rows.filter((r) => r.done > 0).length}</b><span className="muted">with a target done</span></span>
-        <span><b>{daysLeftIn(start, today)}</b><span className="muted">{daysLeft(daysLeftIn(start, today))} in {sprintName(start)}</span></span>
-      </div>
-    </section>
   );
 }
 

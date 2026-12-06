@@ -1657,16 +1657,12 @@ button.tgt-tick:disabled { cursor: default; }
 .claims li, .queue li { padding-right: 7px; }
 .pill-list.claims li.on { border-color: var(--accent); }
 
-/* the team page's and dashboards' summary card, the leads table */
-.sprint-card h2 { display: inline-flex; align-items: center; gap: 8px; }
-.sprint-card .card-head { align-items: center; }
-.sprint-card .card-head .chip { gap: 6px; }
+/* the leads table */
 .sprint-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 .tgt-cell { display: flex; flex-direction: column; gap: 6px; min-width: 88px; }
 .tgt-cell .progress { height: 6px; }
 
 @media (max-width: 900px) { .grid-sprint { grid-template-columns: 1fr; } }
-@media (max-width: 600px) { .sprint-card .div-stats { grid-template-columns: 1fr 1fr; row-gap: 14px; } }
 @media (max-width: 520px) {
   .tgt-edit { grid-template-columns: 1fr; }
   .answers { grid-template-columns: 1fr; gap: 2px; }

@@ -1,12 +1,11 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { getClock, getMe, homeFor } from '@/lib/session';
-import { companyOverview, sprintBoard } from '@/lib/data';
-import { isDate, isDivision, sprintOf } from '@/lib/format';
+import { companyOverview } from '@/lib/data';
+import { isDate, isDivision } from '@/lib/format';
 import { Shell } from '@/components/shell';
 import { OverviewView } from '@/components/overview';
 import { AuthScreen } from '@/components/setup';
-import { SprintPulse } from '@/components/sprint';
 
 export const metadata: Metadata = { title: 'Super admin' };
 
@@ -20,11 +19,10 @@ export default async function AdminPage({ searchParams }: PageProps<'/admin'>) {
   const q = sp.date;
   const div = isDivision(sp.div) ? sp.div : null;
   const date = isDate(q) && q <= today ? q : today;
-  const [ov, board] = await Promise.all([companyOverview(date, div), sprintBoard(sprintOf(today).start)]);
+  const [ov] = await Promise.all([companyOverview(date, div)]);
   return (
     <Shell me={me} active="/admin">
       <OverviewView ov={ov} today={today} tz={tz} basePath="/admin" title="Control room" viewer={me}>
-        {board && <SprintPulse board={board} today={today} />}
       </OverviewView>
     </Shell>
   );
