@@ -858,9 +858,6 @@ select option, select optgroup { background: var(--card); color: var(--text); fo
 .center { text-align: center; justify-content: center; }
 
 /* ---------- sign-in doors ---------- */
-.auth-tag { align-self: center; }
-.auth-switch { display: inline-flex; align-items: center; justify-content: center; gap: 4px; font-size: var(--fs-sm); font-weight: 700; padding: 8px 14px; border-radius: 999px; transition: background 0.2s; }
-.auth-switch:hover { background: var(--soft); }
 
 @media (max-width: 860px) { .grid-duo { grid-template-columns: 1fr; } }
 .menu-who b { color: var(--text); font-size: var(--fs-base); }
@@ -1688,3 +1685,96 @@ button.tgt-tick:disabled { cursor: default; }
   .side-nav:has(> :nth-child(7)) .side-short { font-size: 10px; letter-spacing: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .proj-add, .declare, .target.done .tgt-tick svg { animation: none; } }
+
+/* ---------- sign in: paper and ink ----------
+   The same fold as the phone dashboard. On top, paper: the Synq mark floating in brand light, then the greeting.
+   Below, the ink sheet: which door (Team or Intern, a sliding pill), line fields and a white button. On a phone
+   it fills the screen; on a desktop it is the inside of the frosted card. The sheet always wears the dark theme's
+   tokens, so it reads the same in both themes. */
+.auth-card.signin { width: min(440px, 100%); gap: 0; padding: 10px; border-radius: 36px; }
+.auth-hero { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 34px 26px 28px; text-align: center; }
+.auth-hero::before { /* brand light behind the mark: teal from the top right, indigo from the bottom left */
+  content: ''; position: absolute; z-index: -1; left: 50%; top: 4px; width: 260px; height: 200px; translate: -50% 0; pointer-events: none; filter: blur(18px);
+  background: radial-gradient(50% 50% at 64% 36%, color-mix(in srgb, var(--wm-teal) 30%, transparent), transparent 70%), radial-gradient(50% 50% at 36% 64%, color-mix(in srgb, var(--wm-indigo) 26%, transparent), transparent 70%);
+}
+.logo.hero { width: 84px; height: 84px; border-radius: 27px; margin-bottom: 12px; animation: logo-in 900ms var(--ease-settle) both, logo-float 7s ease-in-out 1.1s infinite; }
+@keyframes logo-in { from { opacity: 0; transform: scale(0.4) rotate(-40deg); } }
+@keyframes logo-float { 50% { transform: translateY(-6px) rotate(-3deg); } }
+.auth-hero h1 { margin: 0; font-size: 38px; font-weight: 300; letter-spacing: -0.04em; line-height: 1.05; text-wrap: balance; }
+.auth-hero p { max-width: 32ch; text-wrap: pretty; }
+
+.auth-sheet {
+  --card: #161618; --text: #f2f2f3; --muted: #94949b; --line: rgba(255, 255, 255, 0.14); --soft: rgba(255, 255, 255, 0.06);
+  --ink: #f4f4f5; --on-ink: #0d0d0d; --ink-muted: #5f5f66; --ink-line: rgba(0, 0, 0, 0.1); --glass-strong: #1e1e21;
+  --accent: #9195f0; --on-accent: #0d0d0d;
+  color-scheme: dark; color: var(--text); background: var(--sheet);
+  display: flex; flex-direction: column; gap: 18px; padding: 26px 24px 22px; border-radius: 28px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 48px -24px rgba(0, 0, 0, 0.55);
+}
+.seg.door { display: flex; background: rgba(255, 255, 255, 0.07); border-color: transparent; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4); }
+.seg.door a { flex: 1; justify-content: center; height: 42px; font-size: var(--fs-base); }
+.auth-sheet .login-form { gap: 18px; margin: 0; }
+.auth-sheet .field { gap: 2px; }
+.auth-sheet .field > span:first-child { color: var(--muted); transition: color 0.2s; }
+.auth-sheet .field:focus-within > span:first-child { color: var(--accent); }
+/* line fields: a hairline that fills with the White Matrix gradient on focus */
+.auth-sheet .field input {
+  height: 44px; padding: 0 2px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--text); box-shadow: none;
+  background: linear-gradient(90deg, var(--wm-teal), var(--accent)) no-repeat 0 100% / 0% 2px transparent;
+  transition: background-size 0.5s var(--ease-out), border-color 0.2s;
+}
+.auth-sheet .field input:focus { background-size: 100% 2px; background-color: transparent; border-color: transparent; box-shadow: none; }
+.auth-sheet input:-webkit-autofill { -webkit-text-fill-color: var(--text); caret-color: var(--accent); transition: background-color 0s 600000s; }
+.auth-sheet .login-form .btn { position: relative; overflow: hidden; height: 54px; margin-top: 6px; font-size: var(--fs-md); }
+.login-form .btn svg { transition: transform 0.3s var(--ease-out); }
+@media (hover: hover) { .login-form .btn:hover:not(:disabled) svg { transform: translateX(4px); } }
+.login-form .btn:active:not(:disabled) { transform: scale(0.98); }
+.login-form .btn[aria-busy='true'] { opacity: 1; }
+.login-form .btn[aria-busy='true']::after { /* a light sweeps across while it signs in */
+  content: ''; position: absolute; inset: 0; pointer-events: none; transform: translateX(-100%);
+  background: linear-gradient(100deg, transparent 25%, color-mix(in srgb, var(--accent) 45%, transparent) 50%, transparent 75%);
+  animation: btn-sheen 1.1s ease-in-out infinite;
+}
+@keyframes btn-sheen { to { transform: translateX(100%); } }
+.auth-sheet .form-error { border-width: 1px; }
+.auth-sheet .auth-help { text-wrap: pretty; }
+
+/* first paint: the mark turns into place, the greeting rises, the sheet slides up and fills in reading order */
+.auth.signin > .auth-card { animation: rise 560ms var(--ease-out) both; }
+.auth-hero > :not(.logo) { animation: rise 600ms var(--ease-out) both; }
+.auth-hero > h1 { animation-delay: 90ms; }
+.auth-hero > p { animation-delay: 150ms; }
+.auth-sheet { animation: sheet-up 760ms var(--ease-out) 120ms both; }
+@keyframes sheet-up { from { opacity: 0; transform: translateY(48px); } }
+.auth-sheet > *, .auth-sheet .login-form > * { animation: rise 520ms var(--ease-out) both; }
+.auth-sheet > :nth-child(1) { animation-delay: 260ms; }
+.auth-sheet .login-form > :nth-child(1) { animation-delay: 320ms; }
+.auth-sheet .login-form > :nth-child(2) { animation-delay: 380ms; }
+.auth-sheet .login-form > :nth-child(n + 3) { animation-delay: 440ms; }
+.auth-sheet > .auth-help { animation-delay: 500ms; }
+.auth-sheet .login-form > .form-error { animation: rise 300ms var(--ease-out) both; }
+html[data-splash='on'] .auth * { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .auth-hero > *, .auth-sheet, .auth-sheet > *, .auth-sheet .login-form > *, .auth.signin > .auth-card { animation: fade 160ms ease-out both !important; }
+  .login-form .btn[aria-busy='true']::after { animation: none; opacity: 0.6; transform: none; }
+}
+
+@media screen and (max-width: 760px) {
+  /* the scene behind the paper comes back for sign in: the porcelain forms drift around the mark */
+  .backdrop:has(+ .auth.signin) { display: block; }
+  .auth.signin { padding: 0; background: none; }
+  .auth-card.signin { flex: 1; width: 100%; margin: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; isolation: auto; }
+  .auth-card.signin::before, .auth-card.signin::after { display: none; }
+  .auth-hero { flex: 1; justify-content: center; min-height: 250px; padding: calc(26px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right)) 30px calc(24px + env(safe-area-inset-left)); }
+  .auth-hero h1 { font-size: 30px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; }
+  .logo.hero { width: 76px; height: 76px; border-radius: 24px; margin-bottom: 8px; }
+  .auth-sheet { gap: 20px; padding: 24px calc(20px + env(safe-area-inset-right)) 22px calc(20px + env(safe-area-inset-left)); border-radius: var(--fold); box-shadow: 0 -18px 40px -28px rgba(0, 0, 0, 0.5); }
+  .auth.signin .auth-foot { padding: 16px 0 calc(14px + env(safe-area-inset-bottom)); }
+}
+@media screen and (max-width: 760px) and (max-height: 700px) {
+  .auth-hero { min-height: 0; padding-top: calc(18px + env(safe-area-inset-top)); padding-bottom: 22px; gap: 6px; }
+  .logo.hero { width: 60px; height: 60px; border-radius: 19px; }
+  .logo.hero svg { width: 40px; height: 40px; }
+  .auth-hero h1 { font-size: 26px; }
+  .auth-sheet { gap: 14px; padding-top: 18px; }
+}

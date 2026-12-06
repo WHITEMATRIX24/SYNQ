@@ -1,5 +1,5 @@
 'use client';
-import { useActionState, useCallback, useEffect, useOptimistic, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from 'react';
+import { useActionState, useCallback, useEffect, useLayoutEffect, useOptimistic, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { addTask, changePassword, deleteTask, markMessages, noteTask, punch, rateTask, reactTask, removeAvatar, sendMessage, sendTeamMessage, setAvatar, signIn, signOut, withdrawMessage } from '@/app/actions';
@@ -51,11 +51,31 @@ function useRun() {
 /* ---------------- sign in ---------------- */
 export function LoginForm({ area }: { area: 'main' | 'admin' | 'intern' }) {
   const [state, action, pending] = useActionState(signIn.bind(null, area), null);
+  const user = useRef<HTMLInputElement>(null);
+  // Focus the username on desktop only: on a phone it would throw the keyboard over the screen on arrival.
+  useEffect(() => { if (matchMedia('(pointer: fine)').matches) user.current?.focus(); }, []);
+  // A refused sign-in: no arrival animation, and the card shakes its head once.
+  useEffect(() => {
+    if (!state || state.ok) return;
+    delete document.documentElement.dataset.arrive;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.querySelector('.auth-card')?.animate(
+        { transform: ['none', 'translateX(-10px)', 'translateX(8px)', 'translateX(-5px)', 'translateX(3px)', 'none'] },
+        { duration: 420, easing: 'ease-out' },
+      );
+    }
+  }, [state]);
+  // Tell the dashboard it is being arrived at (see <Arrival/>), and where the logo flies from.
+  const arrive = () => {
+    const r = document.querySelector('.auth-hero .logo')?.getBoundingClientRect();
+    try { if (r) sessionStorage.setItem('synq-logo-from', JSON.stringify({ x: r.left, y: r.top, w: r.width })); } catch {}
+    document.documentElement.dataset.arrive = '';
+  };
   return (
-    <form action={action} className="login-form">
+    <form action={action} onSubmit={arrive} className="login-form">
       <label className="field">
         <span>Username</span>
-        <input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus />
+        <input ref={user} name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required />
       </label>
       <label className="field">
         <span>Password</span>
@@ -639,6 +659,61 @@ export function SplashGate() {
     addEventListener('pointerdown', lift);
     addEventListener('keydown', lift);
     return () => { clearTimeout(timer); clearTimeout(done); off(); };
+  }, []);
+  return null;
+}
+
+/** Right after signing in, the dashboard builds itself: the logo flies from the sign-in card to its place, the rail
+ *  slides in and its tabs pop, the top bar drops, and the cards cascade in reading order, each one's charts drawing
+ *  as it lands. Plays once per sign-in (LoginForm sets html[data-arrive]); every other page load stays as it was.
+ *  Transform and opacity only, filled backwards, so the page is usable at once. */
+export function Arrival() {
+  useLayoutEffect(() => {
+    const html = document.documentElement;
+    if (html.dataset.arrive == null) return;
+    delete html.dataset.arrive;
+    let from: { x: number; y: number; w: number } | null = null;
+    try { from = JSON.parse(sessionStorage.getItem('synq-logo-from') || 'null'); sessionStorage.removeItem('synq-logo-from'); } catch {}
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; // the CSS fades still run
+    const phone = matchMedia('(max-width: 760px)').matches;
+    const ease = 'cubic-bezier(0.16, 1, 0.3, 1)';
+    const go = (el: Element, from: Keyframe, delay: number, duration = 640) =>
+      el.animate([from, { opacity: 1, transform: 'none' }], { duration, delay, easing: ease, fill: 'backwards' });
+    const all = (sel: string) => [...document.querySelectorAll(sel)];
+
+    const side = document.querySelector('.side');
+    if (side) go(side, { opacity: 0, transform: phone ? 'translateY(130%)' : 'translateX(-48px)' }, 40, 720);
+    all('.side-link').forEach((el, i) => go(el, { opacity: 0, transform: 'scale(0.6)' }, (phone ? 260 : 200) + i * 45, 560));
+    all('.top-left > *, .top-right > *').forEach((el, i) => go(el, { opacity: 0, transform: 'translateY(-16px)' }, 120 + i * 40, 560));
+
+    // the cards: grid rows count as their cards, in reading order
+    const tiles = all('.content > *').flatMap((el) => (/(^|\s)grid/.test(el.className) ? [...el.children] : [el]));
+    tiles.forEach((tile, i) => {
+      const delay = 260 + Math.min(i, 8) * 70;
+      go(tile, { opacity: 0, transform: 'translateY(32px) scale(0.97)' }, delay, 680);
+      // the bars, lines and timeline inside wait for their card
+      for (const a of tile.getAnimations({ subtree: true })) {
+        if (a instanceof CSSAnimation && a.effect && (a.effect as KeyframeEffect).target !== tile) {
+          a.effect.updateTiming({ delay: Number(a.effect.getTiming().delay || 0) + delay });
+        }
+      }
+    });
+
+    // the logo: a copy flies from where the sign-in mark was into the rail (the rail clips, so the copy rides on top)
+    const logo = document.querySelector<HTMLElement>('.side-brand > .logo');
+    const to = logo?.getBoundingClientRect();
+    if (logo && to?.width && from?.w) {
+      const ghost = logo.cloneNode(true) as HTMLElement;
+      Object.assign(ghost.style, { position: 'fixed', left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px`, margin: '0', zIndex: '400', pointerEvents: 'none' });
+      document.body.append(ghost);
+      const dx = from.x + from.w / 2 - (to.left + to.width / 2), dy = from.y + from.w / 2 - (to.top + to.height / 2), s = from.w / to.width;
+      ghost.animate([
+        { transform: `translate(${dx}px, ${dy}px) scale(${s})` },
+        { transform: `translate(${dx * 0.35}px, ${dy * 0.35 - 24}px) scale(${1 + (s - 1) * 0.4}) rotate(-14deg)`, offset: 0.55 },
+        { transform: 'none' },
+      ], { duration: 860, easing: 'cubic-bezier(0.45, 0, 0.2, 1)' }).finished.finally(() => ghost.remove());
+      logo.animate({ opacity: [0, 0] }, { duration: 860 });
+    }
   }, []);
   return null;
 }

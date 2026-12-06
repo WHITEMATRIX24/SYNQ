@@ -5,7 +5,7 @@ import { getClock } from '@/lib/session';
 import { currentAttendance, openMessages } from '@/lib/data';
 import { isWorkerRole, personLabel } from '@/lib/format';
 import type { Profile, Role } from '@/lib/types';
-import { LiveClock, Notifier, PunchButton, Settings, ThemeToggle } from './client';
+import { Arrival, LiveClock, Notifier, PunchButton, Settings, ThemeToggle } from './client';
 import { Avatar, Backdrop, Icon } from './views';
 import { NavLink } from './nav-link';
 import { PoweredBy, SynqMark } from './brand';
@@ -98,6 +98,7 @@ export async function Shell({ me, active, children }: { me: Profile; active: str
           <footer className="app-foot"><PoweredBy /></footer>
         </main>
       </div>
+      <Arrival />
     </>
   );
 }
