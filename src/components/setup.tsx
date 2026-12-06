@@ -1,8 +1,8 @@
 // Full-screen cards outside the app frame: setup (until Supabase keys exist) and sign-in.
-import Link from 'next/link';
-import { ViewTransition } from 'react';
+import type { ReactNode } from 'react';
 import { LoginForm } from './client';
 import { Backdrop } from './views';
+import { DoorHero, DoorSheet } from './doors';
 import { PoweredBy, SynqLogo, SynqMark } from './brand';
 import { SUPABASE_PUBLIC_KEY, SUPABASE_SECRET_KEY, SUPABASE_URL } from '@/lib/env';
 
@@ -34,7 +34,7 @@ export function Setup() {
 }
 
 // Sign in: paper on top (the mark, the greeting), an ink sheet below (which door, the form), like the phone dashboard.
-export function AuthScreen({ title, sub, area }: { title: string; sub: string; area: 'main' | 'admin' | 'intern' }) {
+function AuthFrame({ hero, children }: { hero: ReactNode; children: ReactNode }) {
   return (
     <>
       <Backdrop />
@@ -42,27 +42,27 @@ export function AuthScreen({ title, sub, area }: { title: string; sub: string; a
         <div className="auth-card signin">
           <div className="auth-hero">
             <span className="logo hero" aria-hidden="true"><SynqMark size={54} /></span>
-            <h1>{title}</h1>
-            <p className="muted">{sub}</p>
+            {hero}
           </div>
-          <div className="auth-sheet">
-            {area !== 'admin' && (
-              <nav className="seg door" aria-label="Sign in as">
-                {([['main', '/login', 'Team'], ['intern', '/intern', 'Intern']] as const).map(([a, href, label]) => (
-                  <Link key={a} href={href} className={area === a ? 'on' : undefined} aria-current={area === a ? 'page' : undefined} replace>
-                    {/* one named pill: switching doors slides it across */}
-                    {area === a && <ViewTransition name="door-pill" share="pill-morph" default="none"><span className="seg-pill" aria-hidden="true" /></ViewTransition>}
-                    <span className="seg-text">{label}</span>
-                  </Link>
-                ))}
-              </nav>
-            )}
-            <LoginForm area={area} />
-            <p className="muted sm auth-help">Forgot your password? Ask {area === 'admin' ? 'your system owner' : 'the super admin'} to reset&nbsp;it.</p>
-          </div>
+          <div className="auth-sheet">{children}</div>
         </div>
         <footer className="auth-foot"><PoweredBy /></footer>
       </main>
     </>
   );
+}
+
+/** The admin door: one way in, no Team/Intern switch. */
+export function AuthScreen({ title, sub }: { title: string; sub: string }) {
+  return (
+    <AuthFrame hero={<><h1>{title}</h1><p className="muted">{sub}</p></>}>
+      <LoginForm area="admin" />
+      <p className="muted sm auth-help">Forgot your password? Ask your system owner to reset&nbsp;it.</p>
+    </AuthFrame>
+  );
+}
+
+/** The Team and Intern doors, rendered once by their shared layout so switching between them never rebuilds the screen. */
+export function DoorScreen() {
+  return <AuthFrame hero={<DoorHero />}><DoorSheet /></AuthFrame>;
 }

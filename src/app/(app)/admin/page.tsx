@@ -13,7 +13,7 @@ export default async function AdminPage({ searchParams }: PageProps<'/admin'>) {
   const clock = getClock(); // alongside the sign-in check
   clock.catch(() => {});
   const me = await getMe();
-  if (!me) return <AuthScreen title="Super admin" sub="Restricted area. Sign in with the super admin account." area="admin" />;
+  if (!me) return <AuthScreen title="Super admin" sub="Restricted area. Sign in with the super admin account." />;
   if (me.role !== 'superadmin') redirect(homeFor(me.role));
   const { today, tz } = await clock;
   const sp = await searchParams;
