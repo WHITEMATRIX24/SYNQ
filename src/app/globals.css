@@ -1476,7 +1476,7 @@ html:is([data-splash='on'], [data-splash='out']) .splash {
   position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; overflow: hidden;
   background: radial-gradient(70% 55% at 50% 42%, var(--sp-hi), transparent 70%), var(--bg);
 }
-html[data-splash='on'] .splash { animation: sp-gone 0.5s ease 7s forwards; } /* failsafe: never stuck if the script fails */
+html[data-splash='on'] .splash { animation: sp-gone 0.5s ease 15s forwards; } /* failsafe: never stuck if the script fails; long enough for a cold start */
 html[data-splash='out'] .splash { animation: sp-gone 0.56s cubic-bezier(0.4, 0, 0.2, 1) forwards; pointer-events: none; }
 html[data-splash='out'] .sp-stage { animation: sp-lift 0.56s cubic-bezier(0.4, 0, 0.2, 1) forwards; }
 @keyframes sp-gone { to { opacity: 0; visibility: hidden; } }

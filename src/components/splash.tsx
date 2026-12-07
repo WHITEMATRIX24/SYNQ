@@ -32,6 +32,13 @@ export function Splash() {
           <p className="sp-tag">Powering White Matrix</p>
           <i className="sp-load" />
         </div>
+        {/* Safari and the home-screen app don't paint a page until it holds ~200 characters of text (or has fully
+            loaded), so without this the splash stays a black screen while the page loads behind it. Clipped, unseen. */}
+        <p className="sr-only">
+          Synq is opening. Attendance, daily tasks, ratings and incentive sprints for the White Matrix team are loading
+          behind this screen, so your page is ready the moment the intro ends. Synq, powering White Matrix: one place
+          for the work your team does every day.
+        </p>
       </div>
     </div>
   );

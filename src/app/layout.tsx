@@ -33,11 +33,11 @@ export default async function RootLayout({ children }: LayoutProps<'/'>) {
         <BrandDefs />
         <Splash />
         {/* the splash above streams with the first bytes; the page (and its sign-in check) fills in under it */}
-        <Suspense>{isConfigured ? children : <Setup />}</Suspense>
+        {/* SplashGate sits inside so it only runs once the page has arrived: the intro plays out, then lifts onto a ready page */}
+        <Suspense>{isConfigured ? children : <Setup />}<SplashGate /></Suspense>
         <div className="nav-progress" aria-hidden="true" />
         <Toaster />
         <GlassLight />
-        <SplashGate />
       </body>
     </html>
   );

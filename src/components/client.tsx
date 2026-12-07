@@ -641,8 +641,8 @@ export function GlassLight() {
   return null;
 }
 
-/** Lifts the loading screen (components/splash.tsx) once the intro has played and the page is interactive,
- *  or at once on a tap or key press. */
+/** Lifts the loading screen (components/splash.tsx) once the intro has played and the page has arrived and is
+ *  interactive (it renders inside the root Suspense, so it mounts with the page), or at once on a tap or key press. */
 export function SplashGate() {
   useEffect(() => {
     const html = document.documentElement;
