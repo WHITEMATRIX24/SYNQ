@@ -1,11 +1,11 @@
 // The app frame from the reference: frosted outer frame, white icon sidebar, black circular top-bar tools.
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { getClock } from '@/lib/session';
+import { getClock, homeFor } from '@/lib/session';
 import { currentAttendance, openMessages } from '@/lib/data';
 import { isWorkerRole, personLabel } from '@/lib/format';
 import type { Profile, Role } from '@/lib/types';
-import { Arrival, LiveClock, Notifier, PunchButton, Settings, ThemeToggle } from './client';
+import { Arrival, RememberHome, LiveClock, Notifier, PunchButton, Settings, ThemeToggle } from './client';
 import { Avatar, Backdrop, Icon } from './views';
 import { PageSwap, SideNav, type NavItem } from './shell-nav';
 import { PoweredBy, SynqMark } from './brand';
@@ -91,6 +91,7 @@ export async function Shell({ me, children }: { me: Profile; children: ReactNode
         </main>
       </div>
       <Arrival />
+      <RememberHome to={homeFor(me.role)} />
     </>
   );
 }

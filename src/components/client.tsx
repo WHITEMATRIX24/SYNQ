@@ -1,7 +1,7 @@
 'use client';
 import { useActionState, useCallback, useEffect, useLayoutEffect, useOptimistic, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { addTask, changePassword, deleteTask, markMessages, noteTask, punch, rateTask, reactTask, removeAvatar, sendMessage, sendTeamMessage, setAvatar, signIn, signOut, withdrawMessage } from '@/app/actions';
 import { dur, fmtTime } from '@/lib/format';
 import type { ActionResult, Message, Task } from '@/lib/types';
@@ -644,9 +644,10 @@ export function GlassLight() {
 /** Lifts the loading screen (components/splash.tsx) once the intro has played and the page has arrived and is
  *  interactive (it renders inside the root Suspense, so it mounts with the page), or at once on a tap or key press. */
 export function SplashGate() {
+  const path = usePathname();
   useEffect(() => {
     const html = document.documentElement;
-    if (html.dataset.splash !== 'on') return;
+    if (html.dataset.splash !== 'on' || path === '/') return; // "/" is only the launch screen: hold until the real page
     // the splash's failsafe animation started at its first paint, so its clock is the intro's clock
     const shown = Number(document.querySelector('.splash')?.getAnimations?.()[0]?.currentTime) || 0;
     const intro = matchMedia('(prefers-reduced-motion: reduce)').matches ? 900 : 2700;
@@ -661,7 +662,25 @@ export function SplashGate() {
     addEventListener('pointerdown', lift);
     addEventListener('keydown', lift);
     return () => { clearTimeout(timer); clearTimeout(done); off(); };
-  }, []);
+  }, [path]);
+  return null;
+}
+
+/** "/" is the home-screen app's start page and is static, so the CDN serves it at once and the splash paints with no
+ *  wait on the server. It then opens the person's real page in place, which loads while the intro plays. */
+export function OpenApp() {
+  const router = useRouter();
+  useEffect(() => {
+    let home: string | null = null;
+    try { home = localStorage.getItem('synq-home'); } catch {}
+    router.replace(home?.startsWith('/') ? home : '/login'); // /login sends anyone signed in to their home page
+  }, [router]);
+  return null;
+}
+
+/** Remembers this person's home page on this device, for OpenApp. */
+export function RememberHome({ to }: { to: string }) {
+  useEffect(() => { try { localStorage.setItem('synq-home', to); } catch {} }, [to]);
   return null;
 }
 

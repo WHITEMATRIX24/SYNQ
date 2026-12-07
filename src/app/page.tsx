@@ -1,7 +1,6 @@
-import { redirect } from 'next/navigation';
-import { getMe, homeFor } from '@/lib/session';
+import { OpenApp } from '@/components/client';
 
-export default async function Home() {
-  const me = await getMe();
-  redirect(me ? homeFor(me.role) : '/login');
+// Static: the CDN serves it instantly, so opening the app paints the splash at once; OpenApp then loads the real page.
+export default function Home() {
+  return <OpenApp />;
 }

@@ -1,6 +1,5 @@
 import { Suspense } from 'react';
 import type { Metadata, Viewport } from 'next';
-import { connection } from 'next/server';
 import { Manrope } from 'next/font/google';
 import { isConfigured } from '@/lib/env';
 import { GlassLight, SplashGate, Toaster } from '@/components/client';
@@ -15,6 +14,7 @@ export const metadata: Metadata = {
   title: { default: 'Synq', template: '%s · Synq' },
   description: 'Synq by White Matrix: attendance, daily tasks, ratings and incentive sprints.',
   icons: { icon: '/favicon.svg' },
+  appleWebApp: { capable: true, title: 'Synq', statusBarStyle: 'default' },
 };
 export const viewport: Viewport = { themeColor: '#e6e6e9', viewportFit: 'cover' }; // the toggle updates it when someone picks dark
 
@@ -23,9 +23,8 @@ export const viewport: Viewport = { themeColor: '#e6e6e9', viewportFit: 'cover' 
 // in or not, never without JS. Moving between pages inside the app never replays it: this only runs on a full load.
 const themeScript = `var d=document.documentElement;d.dataset.splash='on';try{if(localStorage.getItem('synq-theme')==='dark'){d.dataset.theme='dark';document.addEventListener('DOMContentLoaded',function(){var m=document.querySelector('meta[name=theme-color]');if(m)m.content='#09090a'})}}catch(e){}`;
 
-// Every page is per-user and the Supabase keys may only exist at runtime, so never prerender.
-export default async function RootLayout({ children }: LayoutProps<'/'>) {
-  await connection();
+// Static itself, so "/" (the app's start page) can be served from the CDN; every other page is dynamic via its sign-in check.
+export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
     <html lang="en" className={font.variable} data-theme="light" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
