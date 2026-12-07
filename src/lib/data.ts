@@ -1,7 +1,7 @@
 import 'server-only';
 import { cache } from 'react';
 import { adminClient } from './supabase';
-import { addDays, sprintBefore } from './format';
+import { addDays, sprintBefore, workedMs } from './format';
 import type { Attendance, Division, Message, Profile, Project, ProjectKind, Sprint, SprintTarget, Task, Team } from './types';
 
 const db = () => adminClient();
@@ -46,11 +46,16 @@ export async function tasksFor(userIds: string[], from: string, to: string): Pro
 }
 export async function attendanceFor(userIds: string[] | null, from: string, to: string): Promise<Attendance[]> {
   if (userIds && !userIds.length) return [];
-  return all<Attendance>((a, b) => {
-    let q = db().from('attendance').select('id, user_id, date, punch_in, punch_out').gte('date', from).lte('date', to);
+  type Row = Omit<Attendance, 'in_2' | 'out_1'> & { punch_in_2: string | null; punch_out_2: string | null };
+  const rows = await all<Row>((a, b) => {
+    let q = db().from('attendance').select('id, user_id, date, punch_in, punch_out, punch_in_2, punch_out_2').gte('date', from).lte('date', to);
     if (userIds) q = q.in('user_id', userIds);
-    return q.order('punch_in').range(a, b) as unknown as Res<Attendance>;
+    return q.order('punch_in').range(a, b) as unknown as Res<Row>;
   });
+  // One day = first in to last out, so every screen reads a lead's two shifts as one day (workedMs drops the break).
+  return rows.map(({ punch_in_2, punch_out_2, ...r }) => ({
+    ...r, punch_out: punch_in_2 ? punch_out_2 : r.punch_out, in_2: punch_in_2, out_1: r.punch_out,
+  }));
 }
 
 /** Attendance row that is "current" for punching: today's, or an overnight one still open. */
@@ -206,7 +211,7 @@ export async function personHistory(userId: string, today: string, days = 30) {
     person, team,
     stats: {
       daysPresent: att.length,
-      hours: att.reduce((s, a) => s + (a.punch_out ? (Date.parse(a.punch_out) - Date.parse(a.punch_in)) / 36e5 : 0), 0),
+      hours: att.reduce((s, a) => s + (a.punch_out ? workedMs(a) / 36e5 : 0), 0),
       tasks: tasks.length,
       rated: rated.length,
       avg: rated.length ? rated.reduce((s, t) => s + (t.rating as number), 0) / rated.length : null,

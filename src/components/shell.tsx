@@ -45,7 +45,9 @@ export async function Shell({ me, children }: { me: Profile; children: ReactNode
   const { today, tz } = await getClock();
   const punches = isWorkerRole(me.role);
   const [att, inbox] = punches ? await Promise.all([currentAttendance(me.id, today), openMessages(me.id)]) : [null, []];
-  const punchState = !att ? 'out' : att.punch_out ? 'done' : 'in';
+  // a team lead can punch in a second time the same day, to finish work later
+  const again = me.role === 'lead' && !!att?.punch_out && !att.in_2 && att.date === today;
+  const punchState = !att || again ? 'out' : att.punch_out ? 'done' : 'in';
   const watcher = me.role === 'admin' || me.role === 'superadmin';
   const searchPath = me.role === 'superadmin' ? '/admin/people' : '/people';
 
@@ -65,7 +67,7 @@ export async function Shell({ me, children }: { me: Profile; children: ReactNode
         <main className="main">
           <header className="top">
             <div className="top-left">
-              {punches && <PunchButton state={punchState} since={att?.punch_in} tz={tz} />}
+              {punches && <PunchButton state={punchState} since={att?.in_2 ?? att?.punch_in} tz={tz} again={again} />}
               {watcher && (
                 <a className="pill dark" href="/api/export" download>
                   <span className="circle xs light"><Icon name="download" size={14} /></span>Export 30 days

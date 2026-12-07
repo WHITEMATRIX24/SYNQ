@@ -88,8 +88,10 @@ export async function punch(action: 'in' | 'out'): Promise<ActionResult> {
   if (error) return fail(error.message);
   refresh();
   const { tz } = await getClock();
-  const t = new Date(action === 'in' ? data.punch_in : data.punch_out).toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
-  return ok(action === 'in' ? `Punched in at ${t}. Have a great day!` : `Punched out at ${t}.`);
+  const second = !!data.punch_in_2; // a team lead's second shift
+  const at = action === 'in' ? (data.punch_in_2 ?? data.punch_in) : (data.punch_out_2 ?? data.punch_out);
+  const t = new Date(at).toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
+  return ok(action === 'in' ? (second ? `Punched in again at ${t}.` : `Punched in at ${t}. Have a great day!`) : `Punched out at ${t}.`);
 }
 
 /* ---------------- tasks ---------------- */

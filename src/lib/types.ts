@@ -16,8 +16,10 @@ export interface Attendance {
   id: number;
   user_id: string;
   date: string;
-  punch_in: string;
-  punch_out: string | null;
+  punch_in: string;       // first punch-in of the day
+  punch_out: string | null; // last punch-out of the day; null while working (either shift)
+  in_2: string | null;      // a team lead's second shift: when it started
+  out_1: string | null;     // when the first shift ended (the break runs from out_1 to in_2)
 }
 
 export interface Task {

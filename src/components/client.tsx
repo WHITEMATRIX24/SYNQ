@@ -274,7 +274,7 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
 
 /* ---------------- punch ---------------- */
 /** The single punch button. Times are stamped by the database, never typed in. */
-export function PunchButton({ state, since, tz, big = false }: { state: 'out' | 'in' | 'done'; since?: string; tz: string; big?: boolean }) {
+export function PunchButton({ state, since, tz, big = false, again = false }: { state: 'out' | 'in' | 'done'; since?: string; tz: string; big?: boolean; again?: boolean }) {
   const [pending, run] = useRun();
   const [confirming, setConfirming] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -298,7 +298,7 @@ export function PunchButton({ state, since, tz, big = false }: { state: 'out' | 
     run(() => punch(state === 'out' ? 'in' : 'out'));
   };
   const label = pending ? (state === 'out' ? 'Punching in…' : 'Punching out…')
-    : state === 'out' ? 'Punch in'
+    : state === 'out' ? (again ? 'Punch in again' : 'Punch in')
     : confirming ? 'Tap again to punch out'
     : `Punch out`;
   return (
