@@ -57,5 +57,5 @@ export function WhiteMatrixLogo({ width = 96 }: { width?: number }) {
 }
 
 export function PoweredBy() {
-  return <p className="powered"><span>Powered by</span><WhiteMatrixLogo width={84} /></p>;
+  return <p className="powered"><span>Powering</span><WhiteMatrixLogo width={84} /></p>;
 }

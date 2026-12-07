@@ -383,7 +383,7 @@ function TaskRow({ task, mode, canDelete, canReact, meta }: { task: Task; mode: 
   );
 }
 
-/** One person's tasks for one day, with rapid entry: the input clears at once so the next task can be typed. */
+/** One person's task for one day: a single detailed write-up (older days may hold several short ones). */
 export function TaskBoard({ userId, date, tasks, mode, meId, canAdd, deletable, placeholder, canReact = false }: {
   userId: string; date: string; tasks: Task[]; mode: 'lead' | 'self' | 'view'; meId: string; canAdd: boolean;
   deletable: 'all' | 'own-unrated' | 'none'; placeholder?: string; canReact?: boolean;
@@ -415,11 +415,13 @@ export function TaskBoard({ userId, date, tasks, mode, meId, canAdd, deletable, 
               canDelete={deletable === 'all' || (deletable === 'own-unrated' && t.created_by === meId && t.rating == null)} />
           ))}
         </ul>
-      ) : <p className="empty sm">No tasks yet{canAdd ? ' — add the first one below.' : '.'}</p>}
-      {canAdd && (
+      ) : <p className="empty sm">No task yet{canAdd ? ' — write today’s below.' : '.'}</p>}
+      {canAdd && !shown.length && ( // one task per person per day, written in detail
         <form className="task-add" onSubmit={submit}>
-          <input value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={500} placeholder={placeholder ?? 'Add a completed task and press Enter'} aria-label="New task" />
-          <button className="circle dark sm" aria-label="Add task" disabled={pending && !draft}><Icon name="plus" size={16} /></button>
+          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={5000} rows={4} aria-label="Today's task"
+            placeholder={placeholder ?? 'Describe the work in detail: what you did, links, results. Ctrl/⌘ + Enter to post'}
+            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit(); }} />
+          <button className="circle dark sm" aria-label="Post task" disabled={pending || !draft.trim()}><Icon name="plus" size={16} /></button>
         </form>
       )}
     </>

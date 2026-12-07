@@ -103,9 +103,11 @@ export async function addTask(userId: string, date: string, title: string): Prom
   if (target.id !== m.id && !(await isLeadOf(m, target))) return fail('You can only add tasks for yourself or your team.');
   if (!isDate(date) || date > today) return fail('Pick a valid date that is not in the future.');
   if (isMemberRole(m.role) && date !== today) return fail('You can only add tasks for today.');
-  if (!text || text.length > 500) return fail('A task must be between 1 and 500 characters.');
+  if (!text || text.length > 5000) return fail('A task must be between 1 and 5000 characters.');
+  const { count } = await db().from('tasks').select('id', { count: 'exact', head: true }).eq('user_id', target.id).eq('date', date);
+  if (count) return fail('Only one task per day. Delete the one already there to post a new one.');
   const { error } = await db().from('tasks').insert({ user_id: target.id, date, title: text, created_by: m.id });
-  if (error) return fail(error.message);
+  if (error) return fail(error.code === '23505' ? 'Only one task per day.' : error.message); // the database's one-per-day rule
   refresh();
   return ok();
 }

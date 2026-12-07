@@ -395,16 +395,16 @@ a.tl-pill:hover { transform: translateY(-1px); }
 .task-main { display: flex; align-items: center; gap: 4px 10px; min-height: 34px; flex-wrap: wrap; }
 .task-main .stars, .task-main .stars-ro { margin-left: auto; }
 .task-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text); flex: none; }
-.task-title { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-base); }
+.task-title { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-base); white-space: pre-line; line-height: 1.5; }
 .task-wait { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; padding-right: 8px; }
 .task-actions { display: flex; align-items: center; }
 .task-note { display: flex; gap: 6px; align-items: baseline; font-size: var(--fs-sm); color: var(--muted); padding: 2px 8px 6px 17px; overflow-wrap: anywhere; }
 .note-edit { display: flex; flex-direction: column; gap: 8px; padding: 6px 4px 6px 0; }
 .note-edit textarea { width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; background: var(--soft); outline: none; }
 .note-edit textarea:focus { border-color: var(--text); }
-.task-add { display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 18px; border-radius: 999px; background: var(--soft); border: 1px solid transparent; transition: border-color 0.2s; }
+.task-add { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 18px; border-radius: 22px; background: var(--soft); border: 1px solid transparent; transition: border-color 0.2s; }
 .task-add:focus-within { border-color: var(--text); background: var(--card); }
-.task-add input { flex: 1; min-width: 0; border: 0; background: none; outline: none; height: 36px; }
+.task-add textarea { flex: 1; min-width: 0; border: 0; background: none; outline: none; resize: vertical; min-height: 96px; padding: 4px 0; font: inherit; line-height: 1.5; }
 
 /* employee day */
 .punch-card { gap: var(--gap); }
@@ -1038,7 +1038,6 @@ button, a, summary, select { touch-action: manipulation; }
   .circle.sm { width: 40px; height: 40px; }
   .seg a, .seg button { height: 40px; }
   a.chip, button.chip { height: 36px; }
-  .task-add input { height: 40px; }
   .back-link { min-height: 44px; }
   .back-link .circle { width: 36px; height: 36px; }
 }
@@ -1446,7 +1445,7 @@ a.person-cell:hover b { text-decoration-color: var(--accent); text-underline-off
 .powered { display: inline-flex; align-items: center; gap: 10px; margin: 0; font-size: 10.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 .app-foot { display: flex; justify-content: center; margin-top: auto; padding: 28px 0 4px; }
 
-/* ---------- sign-in, setup and error screens: the card centred, "Powered by" at the foot ---------- */
+/* ---------- sign-in, setup and error screens: the card centred, "Powering White Matrix" at the foot ---------- */
 .auth { display: flex; flex-direction: column; align-items: center; }
 .auth-card { margin-block: auto; }
 .auth-card > .synq-logo { margin-bottom: 6px; }

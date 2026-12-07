@@ -106,7 +106,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
                 <span className="member-score"><b>{rating(avgRating(mine))}</b><Stars value={avgRating(mine)} size={11} /></span>
               </header>
               <TaskBoard userId={m.id} date={date} tasks={mine} mode="lead" meId={me.id} canAdd deletable="all"
-                placeholder={`What did ${m.name.split(' ')[0]} finish? Press Enter`} />
+                placeholder={`What did ${m.name.split(' ')[0]} work on? Describe it in detail. Ctrl/⌘ + Enter to post`} />
             </section>
           );
         })}

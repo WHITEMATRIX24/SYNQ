@@ -42,7 +42,7 @@ export default async function TodayPage() {
 
         <section className="card">
           <div className="card-head"><h2>Today&apos;s tasks</h2><span className="muted">{tasks.length} logged</span></div>
-          <TaskBoard userId={me.id} date={today} tasks={tasks} mode="self" meId={me.id} canAdd deletable="own-unrated" placeholder="What did you finish? Press Enter" />
+          <TaskBoard userId={me.id} date={today} tasks={tasks} mode="self" meId={me.id} canAdd deletable="own-unrated" placeholder="What did you work on today? Describe it in detail: what you did, links, results. Ctrl/⌘ + Enter to post" />
         </section>
 
         <section className="card">

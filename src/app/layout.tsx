@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import type { Metadata, Viewport } from 'next';
 import { connection } from 'next/server';
 import { Manrope } from 'next/font/google';
@@ -31,7 +32,8 @@ export default async function RootLayout({ children }: LayoutProps<'/'>) {
       <body>
         <BrandDefs />
         <Splash />
-        {isConfigured ? children : <Setup />}
+        {/* the splash above streams with the first bytes; the page (and its sign-in check) fills in under it */}
+        <Suspense>{isConfigured ? children : <Setup />}</Suspense>
         <div className="nav-progress" aria-hidden="true" />
         <Toaster />
         <GlassLight />

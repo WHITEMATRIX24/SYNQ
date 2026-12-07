@@ -29,7 +29,7 @@ export function Splash() {
         </div>
         <div className="sp-under">
           <p className="sp-word">{[...'synq'].map((c, i) => <span key={i} style={{ '--i': i } as CSSProperties}>{c}</span>)}</p>
-          <p className="sp-tag">Powered by White Matrix</p>
+          <p className="sp-tag">Powering White Matrix</p>
           <i className="sp-load" />
         </div>
       </div>
