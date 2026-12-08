@@ -5,28 +5,31 @@ import { divisionName, divisionShort, fmtDateShort, firstName, plural } from '@/
 import type { Profile } from '@/lib/types';
 import { Avatar, AvatarStack, Bars, DivisionBadge, Icon, PageHead, Progress, RoleChip, RoleGuide, Segmented, Sparkline, Stars, Stat, Timeline, rating, withQuery } from './views';
 
-export function OverviewView({ ov, today, tz, basePath, title, viewer, children }: { ov: Overview; today: string; tz: string; basePath: string; title: string; viewer: Profile; children?: React.ReactNode }) {
+export function OverviewView({ ov, today, tz, basePath, title, viewer, pending = 0, children }: { ov: Overview; today: string; tz: string; basePath: string; title: string; viewer: Profile; pending?: number; children?: React.ReactNode }) {
   const isToday = ov.date === today;
   const t = ov.totals;
   const person = (id: string) => `/people/${id}`;
   const top = [...ov.everyone].filter((p) => p.avg30 != null).sort((a, b) => b.avg30! - a.avg30!)[0];
   const topTeam = top && ov.teams.find((x) => x.lead?.id === top.id || x.members.some((m) => m.id === top.id));
-  const absent = ov.everyone.filter((p) => !p.attendance);
+  // approved leave, a half day or WFH is not absence, and nobody is absent on a holiday
+  const absent = ov.holiday ? [] : ov.everyone.filter((p) => !p.attendance && !p.leave);
+  const away = ov.everyone.filter((p) => !p.attendance && p.leave);
   // eslint-disable-next-line react-hooks/purity -- server component, rendered once per request
   const noPunchOut = ov.everyone.filter((p) => p.attendance && !p.attendance.punch_out && (!isToday || Date.now() - Date.parse(p.attendance.punch_in) > 16 * 36e5));
   const unratedToday = ov.everyone.filter((p) => (p.role === 'employee' || p.role === 'intern') && p.tasks > p.rated);
   const attention = [
+    pending && { icon: 'calendar', text: `${plural(pending, 'request')} waiting for approval`, sub: 'Leave and punch fixes', href: '/leave#approvals' },
     absent.length && { icon: 'user', text: `${plural(absent.length, 'person')} not punched in`, sub: absent.slice(0, 3).map((p) => firstName(p.name)).join(', ') + (absent.length > 3 ? '…' : '') },
     noPunchOut.length && { icon: 'clock', text: `${plural(noPunchOut.length, 'missed punch-out')}`, sub: noPunchOut.map((p) => firstName(p.name)).join(', ') },
     unratedToday.length && { icon: 'star', text: `${plural(unratedToday.reduce((s, p) => s + p.tasks - p.rated, 0), 'task')} waiting for a rating`, sub: isToday ? 'Today' : fmtDateShort(ov.date) },
     ov.unratedOld && { icon: 'history', text: `${plural(ov.unratedOld, 'older task')} never rated`, sub: 'Last 30 days' },
     ov.unassigned.length && { icon: 'team', text: `${plural(ov.unassigned.length, 'person')} without a team`, sub: ov.unassigned.slice(0, 3).map((p) => firstName(p.name)).join(', ') },
-  ].filter(Boolean) as { icon: string; text: string; sub: string }[];
+  ].filter(Boolean) as { icon: string; text: string; sub: string; href?: string }[];
 
   const rows = [
     ...ov.teams.flatMap((team) => [...(team.lead ? [team.lead] : []), ...team.members]),
     ...ov.unassigned,
-  ].map((p) => ({ id: p.id, name: p.name, attendance: p.attendance, href: person(p.id), avatar: p.avatar_url }));
+  ].map((p) => ({ id: p.id, name: p.name, attendance: p.attendance, href: person(p.id), avatar: p.avatar_url, leave: p.leave }));
 
   const div = ov.division;
   const dateQ = isToday ? null : ov.date;
@@ -43,6 +46,7 @@ export function OverviewView({ ov, today, tz, basePath, title, viewer, children 
             { label: 'BD', href: withQuery(basePath, { date: dateQ, div: 'bd' }) },
           ]} />
           <span className="chip solid">{t.present}/{t.people} present</span><span className={t.working ? 'chip live' : 'chip'}>{t.working} working now</span>
+          {(t.onLeave > 0 || t.wfh > 0) && <Link className="chip" href="/leave">{[t.onLeave && `${t.onLeave} on leave`, t.wfh && `${t.wfh} WFH`].filter(Boolean).join(' · ')}</Link>}
         </span>} />
 
       {!div && (
@@ -70,7 +74,7 @@ export function OverviewView({ ov, today, tz, basePath, title, viewer, children 
           <h2>Attendance · {scopeName}</h2>
           <span className="muted">{isToday ? 'Live, from punch-in to punch-out' : fmtDateShort(ov.date)}</span>
         </div>
-        <Timeline rows={rows} tz={tz} isToday={isToday} />
+        <Timeline rows={rows} tz={tz} isToday={isToday} holiday={ov.holiday?.name} />
       </section>
       {children}
 
@@ -105,10 +109,10 @@ export function OverviewView({ ov, today, tz, basePath, title, viewer, children 
           {attention.length ? (
             <ul className="pill-list">
               {attention.map((a) => (
-                <li key={a.text}><span className="circle xs dark"><Icon name={a.icon} size={14} /></span><span><b>{a.text}</b><span>{a.sub}</span></span></li>
+                <li key={a.text}><span className="circle xs dark"><Icon name={a.icon} size={14} /></span><span><b>{a.href ? <Link href={a.href} className="stretch">{a.text}</Link> : a.text}</b><span>{a.sub}</span></span></li>
               ))}
             </ul>
-          ) : <p className="empty">Everyone is in and every task is rated.</p>}
+          ) : <p className="empty">{away.length ? `Everyone else is in and every task is rated.` : 'Everyone is in and every task is rated.'}</p>}
         </section>
       </div>
 

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
 import { companyOverview, tasksFor } from '@/lib/data';
-import { DIVISIONS, avgRating, divisionName, dur, fmtDateLong, fmtTimeExact, isDate, isDivision, personLabel, plural, workedMs } from '@/lib/format';
+import { DIVISIONS, avgRating, divisionName, dur, fmtDateLong, fmtStamp, fmtTimeExact, isDate, isDivision, leaveLabel, personLabel, plural, workedMs } from '@/lib/format';
 import type { Division, Task } from '@/lib/types';
 import { CeoReact, PrintButton } from '@/components/client';
 import { Avatar, DivisionBadge, Icon, PageHead, Segmented, Stars, Stat, rating, withQuery } from '@/components/views';
@@ -29,13 +29,15 @@ export default async function ReportPage({ searchParams }: PageProps<'/report'>)
     const mine = tasksOf(p.id);
     const missed = a && !a.punch_out && (date < today || now - Date.parse(a.punch_in) > 16 * 36e5);
     return (
-      <tr key={p.id} className={!a ? 'absent' : undefined}>
+      <tr key={p.id} className={!a ? (p.leave || ov.holiday ? 'off' : 'absent') : undefined}>
         <td>
           <Link href={`/people/${p.id}`} className="person-cell"><Avatar name={p.name} size={32} src={p.avatar_url} />
             <span><b>{p.name}</b><span className="muted">{lead ? 'Team lead' : personLabel(p.role, p.division)}</span></span></Link>
         </td>
-        <td className="num">{a ? fmtTimeExact(a.punch_in, tz) : <span className="tag">Absent</span>}</td>
-        <td className="num">{!a ? '—' : a.punch_out ? fmtTimeExact(a.punch_out, tz) : missed ? <span className="tag">No punch-out</span> : <span className="tag solid">Working</span>}</td>
+        <td className="num">{a ? <>{fmtTimeExact(a.punch_in, tz)}{p.leave === 'wfh' && <> <span className="tag wfh">WFH</span></>}</>
+          : p.leave ? <span className={`tag ${p.leave === 'wfh' ? 'wfh' : 'leave'}`}>{leaveLabel(p.leave)}</span>
+          : ov.holiday ? <span className="tag leave">Holiday</span> : <span className="tag">Absent</span>}</td>
+        <td className="num">{!a ? '—' : a.punch_out ? <>{fmtTimeExact(a.punch_out, tz)}{a.corrected_at && <> <span className="tag fixed" title={`Changed by an approved correction, ${fmtStamp(a.corrected_at, tz)}`}>Corrected</span></>}</> : missed ? <span className="tag">No punch-out</span> : <span className="tag solid">Working</span>}</td>
         <td className="num">{a && !missed ? dur(workedMs(a, now)) : '—'}</td>
         <td className="report-tasks">
           {mine.length ? (
@@ -86,12 +88,12 @@ export default async function ReportPage({ searchParams }: PageProps<'/report'>)
       <section className="card span-all">
         <div className="stat-row">
           <Stat label="People" value={ov.totals.people} />
-          <Stat label="Present" value={ov.totals.present} sub={`${ov.totals.people - ov.totals.present} absent`} />
+          <Stat label="Present" value={ov.totals.present} sub={ov.holiday ? `Holiday · ${ov.holiday.name}` : [`${ov.totals.absent} absent`, ov.totals.onLeave && `${ov.totals.onLeave} on leave`, ov.totals.wfh && `${ov.totals.wfh} WFH`].filter(Boolean).join(' · ')} />
           <Stat label="Hours worked" value={dur(hours)} />
           <Stat label="Tasks" value={ov.totals.tasks} sub={`${ov.totals.rated} rated`} />
           <Stat label="Average ★" value={rating(ov.totals.avg)} sub={`30 days: ${rating(ov.totals.avg30)}`} />
         </div>
-        <p className="muted sm">Times are the exact moments people tapped punch in and punch out ({tz}). Hours for someone still working count up to now.</p>
+        <p className="muted sm">Times are the exact moments people tapped punch in and punch out ({tz}). Hours for someone still working count up to now. Approved leave and holidays are not counted as absence; “Corrected” marks a punch fixed through an approved request.</p>
       </section>
 
       {shown.map((d) => {

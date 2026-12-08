@@ -6,11 +6,11 @@ import { adminClient, passwordCheckClient, userClient } from '@/lib/supabase';
 import { getClock, getMe, homeFor } from '@/lib/session';
 import { leadTeam, profileById, teamById } from '@/lib/data';
 import {
-  MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, divisionShort, firstName, fmtDateShort, inr, isDate, isDivision, isMemberRole, isWorkerRole,
-  kindLabel, sprintAfter, sprintName, sprintOf, sprintRange,
+  MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, addDays, divisionShort, firstName, fmtDateShort, fmtTime, inr, isDate, isDivision, isLeaveKind,
+  isMemberRole, isTime, isWorkerRole, kindLabel, leaveLabel, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
 } from '@/lib/format';
 import { usernameToEmail } from '@/lib/env';
-import type { ActionResult, Division, Milestone, Profile, Project, ProjectKind, Role, SprintStatus, TraineeKpi } from '@/lib/types';
+import type { ActionResult, Division, LeaveKind, Milestone, Profile, Project, ProjectKind, RequestStatus, Role, SprintStatus, TraineeKpi } from '@/lib/types';
 
 const ok = (message?: string): ActionResult => ({ ok: true, message });
 const fail = (error: string): ActionResult => ({ ok: false, error });
@@ -715,4 +715,207 @@ export async function reviewSprint(id: number, decision: 'approve' | 'return', a
   await audit(m, 'sprint.review', `${who} · ${sprintName(s.starts_on)}, ${sprintRange(s.starts_on)}: ${what}${text ? ` · "${text.slice(0, 80)}"` : ''}`);
   refresh();
   return ok(row.status === 'approved' ? `Approved ${inr(row.amount as number)} for ${firstName(who)}` : `Returned to ${firstName(who)}`);
+}
+
+/* ---------------- leave, WFH, holidays, punch corrections ---------------- */
+// People ask; their team lead (for employees and interns), the CEO or the super admin decides. Nobody decides their own
+// request. Times are never edited directly: an approved correction is the only way a punch changes after the fact, and it
+// stamps corrected_at on the day and writes the audit log, so tamper-proofing holds.
+const leaveText = (e: DbErr) => (e.code === 'PGRST205' || e.code === '42P01' ? 'Leave is not set up yet. Run the latest database migration.' : e.message);
+const span = (a: string, b: string) => (a === b ? fmtDateShort(a) : `${fmtDateShort(a)} – ${fmtDateShort(b)}`);
+/** May `actor` approve or decline a request from `owner`? */
+async function canDecide(actor: Profile, owner: Profile | null) {
+  if (!owner || owner.id === actor.id) return false;
+  return actor.role === 'admin' || actor.role === 'superadmin' || isLeadOf(actor, owner);
+}
+const tell = (to: string, from: string, body: string) => db().from('messages').insert({ to_id: to, from_id: from, kind: 'note', body: body.slice(0, 1000) });
+
+export async function requestLeave(input: { kind: LeaveKind; from: string; to: string; reason: string }): Promise<ActionResult> {
+  const m = await me('lead', 'employee', 'intern');
+  if (!m) return fail('Only people who punch in can ask for leave.');
+  const { today } = await getClock();
+  const kind = input?.kind, from = input?.from, reason = str(input?.reason);
+  const to = kind === 'half' ? from : input?.to;
+  if (!isLeaveKind(kind)) return fail('Pick sick, casual, half day or work from home.');
+  if (!isDate(from) || !isDate(to) || to < from) return fail('Pick a start date and an end date on or after it.');
+  if (from < addDays(today, -30) || to > addDays(today, 180)) return fail('Leave can be asked for up to 30 days back and 6 months ahead.');
+  if (Date.parse(to) - Date.parse(from) > 30 * 864e5) return fail('One request covers at most 31 days. Split a longer leave in two.');
+  if (reason.length > 500) return fail('Keep the reason under 500 characters.');
+  const { data: clash, error: e } = await db().from('leave_requests').select('starts_on, ends_on, kind').eq('user_id', m.id)
+    .in('status', ['pending', 'approved']).lte('starts_on', to).gte('ends_on', from).limit(1);
+  if (e) return fail(leaveText(e));
+  if (clash?.length) return fail(`You already have ${leaveLabel(clash[0].kind).toLowerCase()} for ${span(clash[0].starts_on, clash[0].ends_on)}. Cancel it first to change it.`);
+  const { error } = await db().from('leave_requests').insert({ user_id: m.id, kind, starts_on: from, ends_on: to, reason: reason || null });
+  if (error) return fail(leaveText(error));
+  await audit(m, 'leave.request', `${leaveLabel(kind)} · ${span(from, to)}${reason ? ` · "${reason.slice(0, 80)}"` : ''}`);
+  refresh();
+  return ok(`${leaveLabel(kind)} requested for ${span(from, to)}`);
+}
+
+/** The person takes back their own request: a pending one any time, an approved one only before it starts. */
+export async function cancelLeave(id: number): Promise<ActionResult> {
+  const m = await me('lead', 'employee', 'intern');
+  if (!m) return fail('Please sign in again.');
+  const { today } = await getClock();
+  const { data: r, error: e } = await db().from('leave_requests').select('id, kind, starts_on, ends_on, status').eq('id', Number(id)).eq('user_id', m.id).maybeSingle();
+  if (e) return fail(leaveText(e));
+  if (!r) return fail('Request not found.');
+  if (r.status !== 'pending' && !(r.status === 'approved' && r.starts_on > today)) return fail('Only a waiting request, or approved leave that hasn’t started, can be cancelled.');
+  const { data, error } = await db().from('leave_requests').update({ status: 'cancelled' }).eq('id', r.id).eq('status', r.status).select('id');
+  if (error) return fail(leaveText(error));
+  if (!data?.length) return fail('This request just changed. Reload the page and try again.');
+  await audit(m, 'leave.cancel', `${leaveLabel(r.kind)} · ${span(r.starts_on, r.ends_on)} (was ${r.status})`);
+  refresh();
+  return ok('Request cancelled');
+}
+
+export async function decideLeave(id: number, decision: 'approve' | 'reject', note: string): Promise<ActionResult> {
+  const m = await me('lead', 'admin', 'superadmin');
+  if (!m) return fail('Only a team lead, the CEO or the super admin can approve leave.');
+  if (decision !== 'approve' && decision !== 'reject') return fail('Choose approve or decline.');
+  const text = str(note);
+  if (text.length > 500) return fail('Keep the note under 500 characters.');
+  const { data: r, error: e } = await db().from('leave_requests').select('id, user_id, kind, starts_on, ends_on, status').eq('id', Number(id)).maybeSingle();
+  if (e) return fail(leaveText(e));
+  if (!r) return fail('Request not found.');
+  const owner = await profileById(r.user_id);
+  if (!(await canDecide(m, owner))) return fail(owner?.role === 'lead' ? 'Only the CEO or the super admin can approve a team lead’s leave.' : 'Only their team lead, the CEO or the super admin can decide this.');
+  if (r.status !== 'pending') return fail('This request has already been decided.');
+  const status: RequestStatus = decision === 'approve' ? 'approved' : 'rejected';
+  const { data, error } = await db().from('leave_requests').update({ status, decided_by: m.id, decided_at: new Date().toISOString(), decision_note: text || null })
+    .eq('id', r.id).eq('status', 'pending').select('id');
+  if (error) return fail(leaveText(error));
+  if (!data?.length) return fail('This request just changed. Reload the page and try again.');
+  const what = `${leaveLabel(r.kind)} · ${span(r.starts_on, r.ends_on)}`;
+  await audit(m, 'leave.decide', `${owner!.name} · ${what}: ${status}${text ? ` · "${text.slice(0, 80)}"` : ''}`);
+  await tell(owner!.id, m.id, `Your ${leaveLabel(r.kind).toLowerCase()} for ${span(r.starts_on, r.ends_on)} was ${status === 'approved' ? 'approved' : 'declined'} by ${firstName(m.name)}.${text ? ` “${text}”` : ''}`);
+  refresh();
+  return ok(`${status === 'approved' ? 'Approved' : 'Declined'} ${firstName(owner!.name)}’s ${leaveLabel(r.kind).toLowerCase()}`);
+}
+
+export async function addHoliday(day: string, name: string): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can set holidays.');
+  const text = str(name);
+  if (!isDate(day)) return fail('Pick a date.');
+  if (!text || text.length > 80) return fail('Name the holiday (up to 80 characters).');
+  const { error } = await db().from('holidays').insert({ day, name: text, created_by: m.id });
+  if (error) return fail(error.code === '23505' ? `${fmtDateShort(day)} is already a holiday.` : leaveText(error));
+  await audit(m, 'holiday.add', `${text} · ${fmtDateShort(day)} ${day.slice(0, 4)}`);
+  refresh();
+  return ok(`${text} added`);
+}
+
+export async function removeHoliday(day: string): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can set holidays.');
+  const { data, error } = await db().from('holidays').delete().eq('day', String(day)).select('name');
+  if (error) return fail(leaveText(error));
+  if (!data?.length) return fail('Holiday not found.');
+  await audit(m, 'holiday.remove', `${data[0].name} · ${fmtDateShort(String(day))} ${String(day).slice(0, 4)}`);
+  refresh();
+  return ok('Holiday removed');
+}
+
+type AttRow = { id: number; date: string; punch_in: string; punch_out: string | null; punch_in_2: string | null; punch_out_2: string | null };
+/** The shift a correction would close on a day's record, or null when nothing is open. */
+const openShift = (a: AttRow) =>
+  !a.punch_out ? { col: 'punch_out' as const, start: a.punch_in } : a.punch_in_2 && !a.punch_out_2 ? { col: 'punch_out_2' as const, start: a.punch_in_2 } : null;
+const SHIFT_MAX = 16 * 36e5;
+/** A clock time on `date`, or the next morning when it is earlier than `after` (a shift that ran past midnight). */
+const timeAfter = (date: string, time: string, tz: string, after: string) => {
+  const t = zonedIso(date, time, tz);
+  return t <= after ? zonedIso(addDays(date, 1), time, tz) : t;
+};
+
+/** Ask to close a forgotten punch-out, or to record a day that was never punched. */
+export async function requestCorrection(input: { date: string; in?: string; out: string; reason: string }): Promise<ActionResult> {
+  const m = await me('lead', 'employee', 'intern');
+  if (!m) return fail('Only people who punch in can ask for a correction.');
+  const { today, tz } = await getClock();
+  const date = input?.date, reason = str(input?.reason);
+  if (!isDate(date) || date > today || date < addDays(today, -30)) return fail('Pick a day in the last 30 days.');
+  if (!isTime(input?.out)) return fail('Enter the time you finished.');
+  if (!reason || reason.length > 500) return fail('Say briefly what happened (up to 500 characters).');
+  const { data: a, error: e } = await db().from('attendance').select('id, date, punch_in, punch_out, punch_in_2, punch_out_2').eq('user_id', m.id).eq('date', date).maybeSingle();
+  if (e) return fail(e.message);
+  let wantIn: string | null = null, wantOut: string, label: string;
+  if (a) {
+    const open = openShift(a as AttRow);
+    if (!open) return fail(`${fmtDateShort(date)} already has a punch-out. Only a missed punch-out can be corrected.`);
+    if (Date.now() - Date.parse(open.start) < SHIFT_MAX && date === today) return fail('You are still punched in. Use Punch out at the top.');
+    wantOut = timeAfter(date, input.out, tz, open.start);
+    if (Date.parse(wantOut) - Date.parse(open.start) > SHIFT_MAX) return fail('A shift can be at most 16 hours.');
+    label = `punch-out at ${fmtTime(wantOut, tz)} on ${fmtDateShort(date)}`;
+  } else {
+    if (!isTime(input?.in)) return fail('You didn’t punch in that day: enter when you started too.');
+    wantIn = zonedIso(date, input.in!, tz);
+    wantOut = timeAfter(date, input.out, tz, wantIn);
+    if (Date.parse(wantOut) - Date.parse(wantIn) > SHIFT_MAX) return fail('A shift can be at most 16 hours.');
+    label = `${fmtTime(wantIn, tz)} – ${fmtTime(wantOut, tz)} on ${fmtDateShort(date)}`;
+  }
+  if (Date.parse(wantOut) > Date.now()) return fail('That time hasn’t happened yet.');
+  const { error } = await db().from('corrections').insert({ user_id: m.id, date, want_in: wantIn, want_out: wantOut, reason });
+  if (error) return fail(error.code === '23505' ? `You already asked for a correction on ${fmtDateShort(date)}. Cancel it to send a new one.` : leaveText(error));
+  await audit(m, 'correction.request', `${label} · "${reason.slice(0, 80)}"`);
+  refresh();
+  return ok('Correction sent for approval');
+}
+
+export async function cancelCorrection(id: number): Promise<ActionResult> {
+  const m = await me('lead', 'employee', 'intern');
+  if (!m) return fail('Please sign in again.');
+  const { data, error } = await db().from('corrections').update({ status: 'cancelled' }).eq('id', Number(id)).eq('user_id', m.id).eq('status', 'pending').select('date');
+  if (error) return fail(leaveText(error));
+  if (!data?.length) return fail('Only a correction that is still waiting can be cancelled.');
+  await audit(m, 'correction.cancel', fmtDateShort(data[0].date));
+  refresh();
+  return ok('Correction cancelled');
+}
+
+export async function decideCorrection(id: number, decision: 'approve' | 'reject', note: string): Promise<ActionResult> {
+  const m = await me('lead', 'admin', 'superadmin');
+  if (!m) return fail('Only a team lead, the CEO or the super admin can approve corrections.');
+  if (decision !== 'approve' && decision !== 'reject') return fail('Choose approve or decline.');
+  const text = str(note);
+  if (text.length > 500) return fail('Keep the note under 500 characters.');
+  if (decision === 'reject' && !text) return fail('Add a note so they know why.');
+  const { data: c, error: e } = await db().from('corrections').select('id, user_id, date, want_in, want_out, status').eq('id', Number(id)).maybeSingle();
+  if (e) return fail(leaveText(e));
+  if (!c) return fail('Correction not found.');
+  const owner = await profileById(c.user_id);
+  if (!(await canDecide(m, owner))) return fail(owner?.role === 'lead' ? 'Only the CEO or the super admin can correct a team lead’s punch.' : 'Only their team lead, the CEO or the super admin can decide this.');
+  if (c.status !== 'pending') return fail('This correction has already been decided.');
+  const { tz } = await getClock();
+  const now = new Date().toISOString();
+  const what = c.want_in ? `${fmtTime(c.want_in, tz)} – ${fmtTime(c.want_out, tz)}` : `punch-out at ${fmtTime(c.want_out, tz)}`;
+
+  const status: RequestStatus = decision === 'approve' ? 'approved' : 'rejected';
+  // Re-read the day: it may have changed since the request (a punch-out, or another correction).
+  const { data: a, error: e2 } = await db().from('attendance').select('id, date, punch_in, punch_out, punch_in_2, punch_out_2').eq('user_id', c.user_id).eq('date', c.date).maybeSingle();
+  if (e2) return fail(e2.message);
+  const open = a ? openShift(a as AttRow) : null;
+  if (status === 'approved') {
+    if (c.want_in && a) return fail('That day has a punch now, so this full-day correction no longer fits. Decline it and ask them to send a new one.');
+    if (!c.want_in && !open) return fail('That day has no open shift any more. Decline this correction.');
+    if (open && Date.parse(c.want_out) < Date.parse(open.start)) return fail('The asked time is before that shift started. Decline this correction.');
+  }
+  // Claim the request first, so two approvers can't both apply it; undo the claim if the day can't be written.
+  const { data: saved, error } = await db().from('corrections').update({ status, decided_by: m.id, decided_at: now, decision_note: text || null })
+    .eq('id', c.id).eq('status', 'pending').select('id');
+  if (error) return fail(leaveText(error));
+  if (!saved?.length) return fail('This correction just changed. Reload the page and try again.');
+  if (status === 'approved') {
+    const write = c.want_in
+      ? await db().from('attendance').insert({ user_id: c.user_id, date: c.date, punch_in: c.want_in, punch_out: c.want_out, corrected_at: now }).select('id')
+      : await db().from('attendance').update({ [open!.col]: c.want_out, corrected_at: now }).eq('id', a!.id).is(open!.col, null).select('id');
+    if (write.error || !write.data?.length) {
+      await db().from('corrections').update({ status: 'pending', decided_by: null, decided_at: null, decision_note: null }).eq('id', c.id);
+      return fail(write.error && write.error.code !== '23505' ? write.error.message : 'That day just changed. Reload and try again.');
+    }
+  }
+  await audit(m, 'correction.decide', `${owner!.name} · ${fmtDateShort(c.date)} ${what}: ${status}${text ? ` · "${text.slice(0, 80)}"` : ''}`);
+  await tell(owner!.id, m.id, `Your correction for ${fmtDateShort(c.date)} (${what}) was ${status === 'approved' ? 'approved' : 'declined'} by ${firstName(m.name)}.${text ? ` “${text}”` : ''}`);
+  refresh();
+  return ok(`${status === 'approved' ? 'Approved' : 'Declined'} ${firstName(owner!.name)}’s correction`);
 }

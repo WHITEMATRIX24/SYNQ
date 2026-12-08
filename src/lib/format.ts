@@ -1,6 +1,6 @@
 // Pure helpers shared by server and client components. Every time is formatted in the company timezone
 // passed in, so server and browser render identical text.
-import type { Division, Milestone, ProjectKind, Role, SprintStatus, Task, TraineeKpi } from './types';
+import type { Division, LeaveKind, Milestone, ProjectKind, RequestStatus, Role, SprintStatus, Task, TraineeKpi } from './types';
 
 export const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 export const isDate = (s: unknown): s is string =>
@@ -75,6 +75,35 @@ export const minutesOfDay = (iso: string, tz: string) => {
 export const attLine = (a: { punch_in: string; punch_out: string | null } | null | undefined, tz: string) =>
   !a ? 'Not punched in' : a.punch_out ? `${fmtTime(a.punch_in, tz)} – ${fmtTime(a.punch_out, tz)} · ${dur(workedMs(a))}` : `In since ${fmtTime(a.punch_in, tz)}`;
 
+/* ---------------- leave, WFH, holidays, punch corrections ---------------- */
+export const LEAVE_KINDS: LeaveKind[] = ['casual', 'sick', 'half', 'wfh'];
+/** Icon names (components/views PATHS) for each kind. */
+export const LEAVE_ICON: Record<LeaveKind, string> = { casual: 'sun', sick: 'heart', half: 'half', wfh: 'home' };
+export const isLeaveKind = (v: unknown): v is LeaveKind => LEAVE_KINDS.includes(v as LeaveKind);
+export const leaveLabel = (k: LeaveKind) => ({ sick: 'Sick leave', casual: 'Casual leave', half: 'Half day', wfh: 'Work from home' })[k];
+/** What others see: sick or casual is just "On leave" unless the viewer may approve it. */
+export const leaveShort = (k: LeaveKind, hide = false) => ({ sick: hide ? 'On leave' : 'Sick leave', casual: hide ? 'On leave' : 'Casual leave', half: 'Half day', wfh: 'WFH' })[k];
+/** Days a leave request covers; a half day counts as half. */
+export const leaveDays = (r: { kind: LeaveKind; starts_on: string; ends_on: string }) =>
+  r.kind === 'half' ? 0.5 : (Date.parse(r.ends_on + 'T00:00:00Z') - Date.parse(r.starts_on + 'T00:00:00Z')) / 864e5 + 1;
+export const statusLabel = (s: RequestStatus) => ({ pending: 'Waiting for approval', approved: 'Approved', rejected: 'Declined', cancelled: 'Cancelled' })[s];
+export const isTime = (s: unknown): s is string => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+/** "2026-12-08" + "18:30" in the company timezone → the instant, as an ISO string. */
+export function zonedIso(date: string, time: string, tz: string) {
+  const [y, mo, d] = date.split('-').map(Number), [h, mi] = time.split(':').map(Number);
+  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  const offset = (t: number) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+      .formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - Math.floor(t / 60000) * 60000;
+  };
+  const first = wall - offset(wall);
+  return new Date(wall - offset(first)).toISOString(); // second pass settles a DST edge
+}
+/** "HH:MM" of an instant in the company timezone, for a time input. */
+export const hhmm = (iso: string, tz: string) =>
+  new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
+
 /* ---------------- incentive sprints ---------------- */
 // The company claim form's calendar: Sprint 1 is the 1st–10th, Sprint 2 the 11th–20th, Sprint 3 the 21st to the last day.
 /** The sprint a day falls in. Its claim is due the day after it ends: the 11th, the 21st or the 1st. */
@@ -144,4 +173,8 @@ if (process.env.NODE_ENV !== 'production') {
     && pickSprint(['2026-11-01'], '2026-12-06') === '2026-12-01', 'pickSprint');
   console.assert(firstName('K. P. Annamma') === 'Annamma' && firstName('A.R. Rahman') === 'Rahman' && firstName('Annamma Varghese K P') === 'Annamma'
     && firstName('K P') === 'K' && firstName(' Joel  Thomas ') === 'Joel' && firstName('Al Pacino') === 'Al', 'firstName');
+  console.assert(zonedIso('2026-12-08', '18:30', 'Asia/Kolkata') === '2026-12-08T13:00:00.000Z' && zonedIso('2026-12-08', '00:15', 'Asia/Kolkata') === '2026-12-07T18:45:00.000Z'
+    && zonedIso('2026-07-01', '09:00', 'America/New_York') === '2026-07-01T13:00:00.000Z' && hhmm('2026-12-08T13:00:00Z', 'Asia/Kolkata') === '18:30', 'zonedIso');
+  console.assert(leaveDays({ kind: 'casual', starts_on: '2026-12-30', ends_on: '2027-01-02' }) === 4 && leaveDays({ kind: 'half', starts_on: '2026-12-08', ends_on: '2026-12-08' }) === 0.5
+    && isTime('09:05') && !isTime('24:00') && !isTime('9:05'), 'leave helpers');
 }

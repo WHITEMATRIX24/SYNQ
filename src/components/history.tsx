@@ -1,6 +1,6 @@
 // One person's record: stats, rating trend and day-by-day attendance + tasks. Used by /history and /people/[id].
 import type { History } from '@/lib/data';
-import { attLine, fmtTimeExact, personLabel } from '@/lib/format';
+import { attLine, fmtStamp, fmtTimeExact, leaveLabel, personLabel } from '@/lib/format';
 import { CeoMark, TaskBoard } from './client';
 import { Avatar, DivisionBadge, Icon, PageHead, Segmented, Sparkline, Stars, Stat, dayLabel, rating } from './views';
 
@@ -35,6 +35,7 @@ export function HistoryView({ h, today, tz, range, basePath, title, graderId, re
             <Stat label="Days present" value={h.stats.daysPresent} />
             <Stat label="Hours" value={Math.round(h.stats.hours)} />
             <Stat label="Tasks" value={h.stats.tasks} sub={`${h.stats.rated} rated`} />
+            <Stat label="Leave" value={h.stats.leaveDays} sub={h.stats.leaveDays === 1 ? 'day' : 'days'} />
           </div>
           <span className="stat-label">Rating · 14 days</span>
           <Sparkline values={h.trend.map((d) => d.value)} />
@@ -51,7 +52,12 @@ export function HistoryView({ h, today, tz, range, basePath, title, graderId, re
               <li key={d.date} id={`day-${d.date}`} className="day">
                 <div className="day-head">
                   <b>{dayLabel(d.date, today)}</b>
-                  <span className="muted" title={d.attendance ? `In ${fmtTimeExact(d.attendance.punch_in, tz)} · Out ${fmtTimeExact(d.attendance.punch_out, tz)}` : undefined}><Icon name="clock" size={14} /> {attLine(d.attendance, tz)}</span>
+                  <span className="muted" title={d.attendance ? `In ${fmtTimeExact(d.attendance.punch_in, tz)} · Out ${fmtTimeExact(d.attendance.punch_out, tz)}` : undefined}>
+                    <Icon name="clock" size={14} /> {d.attendance || (!d.leave && !d.holiday) ? attLine(d.attendance, tz) : d.holiday ? 'Holiday' : 'Away'}
+                  </span>
+                  {d.holiday && <span className="tag leave">{d.holiday}</span>}
+                  {d.leave && <span className={`tag ${d.leave === 'wfh' ? 'wfh' : 'leave'}`}>{leaveLabel(d.leave)}</span>}
+                  {d.attendance?.corrected_at && <span className="tag fixed" title={`Changed by an approved correction, ${fmtStamp(d.attendance.corrected_at, tz)}`}>Corrected</span>}
                 </div>
                 {d.tasks.length && interactive ? (
                   <TaskBoard userId={p.id} date={d.date} tasks={d.tasks} mode={graderId ? 'lead' : 'view'} meId={interactive}
@@ -70,7 +76,7 @@ export function HistoryView({ h, today, tz, range, basePath, title, graderId, re
                       </li>
                     ))}
                   </ul>
-                ) : <p className="empty sm">No tasks logged.</p>}
+                ) : d.attendance || (!d.leave && !d.holiday) ? <p className="empty sm">No tasks logged.</p> : null}
               </li>
             ))}
           </ol>

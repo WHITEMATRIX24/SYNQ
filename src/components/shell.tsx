@@ -18,6 +18,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: '/admin/people', label: 'People', icon: 'users' },
     { href: '/sprints', label: 'Incentive sprints', icon: 'target', short: 'Sprints' },
     { href: '/report', label: 'Daily report', icon: 'report', short: 'Report' },
+    { href: '/leave', label: 'Leave & time off', icon: 'calendar', short: 'Leave' },
     { href: '/admin/activity', label: 'Activity log', icon: 'activity', short: 'Activity' },
   ],
   admin: [
@@ -25,17 +26,22 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: '/people', label: 'People & ratings', icon: 'users', short: 'People' },
     { href: '/sprints', label: 'Incentive sprints', icon: 'target', short: 'Sprints' },
     { href: '/report', label: 'Daily report', icon: 'report', short: 'Report' },
+    { href: '/leave', label: 'Leave & time off', icon: 'calendar', short: 'Leave' },
   ],
   lead: [
     { href: '/team', label: 'My team', icon: 'team', short: 'Team' },
     { href: '/sprint', label: 'Incentive sprint', icon: 'target', short: 'Sprint' },
+    { href: '/leave', label: 'Leave & time off', icon: 'calendar', short: 'Leave' },
     { href: '/history', label: 'My history', icon: 'history', short: 'History' },
   ],
   employee: [
     { href: '/today', label: 'Today', icon: 'clock' },
+    { href: '/leave', label: 'Leave & time off', icon: 'calendar', short: 'Leave' },
     { href: '/history', label: 'My history', icon: 'history', short: 'History' },
-  ],  intern: [
+  ],
+  intern: [
     { href: '/today', label: 'Today', icon: 'clock' },
+    { href: '/leave', label: 'Leave & time off', icon: 'calendar', short: 'Leave' },
     { href: '/history', label: 'My history', icon: 'history', short: 'History' },
   ],
 };

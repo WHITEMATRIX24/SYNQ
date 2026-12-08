@@ -20,6 +20,45 @@ export interface Attendance {
   punch_out: string | null; // last punch-out of the day; null while working (either shift)
   in_2: string | null;      // a team lead's second shift: when it started
   out_1: string | null;     // when the first shift ended (the break runs from out_1 to in_2)
+  corrected_at?: string | null; // set when an approved correction changed this day
+}
+
+/* ---------------- leave, WFH, holidays, punch corrections ---------------- */
+export type LeaveKind = 'sick' | 'casual' | 'half' | 'wfh';
+export type RequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+
+export interface Holiday {
+  day: string;
+  name: string;
+}
+
+export interface LeaveRequest {
+  id: number;
+  user_id: string;
+  kind: LeaveKind;
+  starts_on: string;
+  ends_on: string;
+  reason: string | null;
+  status: RequestStatus;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  created_at: string;
+}
+
+/** A request to fix a missed punch-out (want_in null) or to record a whole day that was never punched (want_in set). */
+export interface Correction {
+  id: number;
+  user_id: string;
+  date: string;
+  want_in: string | null;
+  want_out: string;
+  reason: string;
+  status: RequestStatus;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  created_at: string;
 }
 
 export interface Task {

@@ -8,7 +8,7 @@ import type { ActionResult, Milestone, Project, ProjectKind, SprintStatus, Sprin
 import { Spinner, toast } from './client';
 import { AvatarStack, Icon, KindBadge } from './views';
 
-function useRun() {
+export function useRun() {
   const [pending, start] = useTransition();
   const run = (fn: () => Promise<ActionResult>, after?: (r: ActionResult) => void) =>
     start(async () => {

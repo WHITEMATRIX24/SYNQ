@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
 import { currentAttendance, missedPunchOut, openMessages, personHistory, profileById, teamById } from '@/lib/data';
-import { dur, fmtDateCaps, fmtTime, firstName, greeting, workedMs } from '@/lib/format';
+import { dur, fmtDateCaps, fmtDateShort, fmtTime, firstName, greeting, leaveLabel, workedMs } from '@/lib/format';
 import { InboxCard, PunchButton, TaskBoard } from '@/components/client';
 import { Avatar, DayChecklist, Icon, PageHead, RoleChip, RoleGuide, Sparkline, Stars, Stat, rating } from '@/components/views';
 
@@ -14,7 +15,9 @@ export default async function TodayPage() {
     currentAttendance(me.id, today), personHistory(me.id, today, 30), me.team_id ? teamById(me.team_id) : null, openMessages(me.id),
   ]);
   const [missed, lead] = await Promise.all([missedPunchOut(me.id, today, cur?.id), team?.lead_id ? profileById(team.lead_id) : null]);
-  const tasks = hist!.days.find((d) => d.date === today)?.tasks ?? [];
+  const day = hist!.days.find((d) => d.date === today);
+  const tasks = day?.tasks ?? [];
+  const off = day?.leave ?? null, hol = day?.holiday ?? null;
   const state = !cur ? 'out' : cur.punch_out ? 'done' : 'in';
   // Phone week strip: a dot on days you punched in; earlier days open that day in your history.
   const week = {
@@ -25,7 +28,8 @@ export default async function TodayPage() {
   return (
     <>
       <PageHead title={`${greeting(tz)}, ${firstName(me.name)}`} sub={fmtDateCaps(today)} today={today} week={week} right={<span className="head-chips"><RoleChip role={me.role} division={me.division} />{team && <span className="chip">{team.name}</span>}</span>} />
-      {missed && <p className="banner"><Icon name="clock" size={16} />You did not punch out on {missed}. Let your team lead know.</p>}
+      {missed && <Link className="banner link" href={`/leave?fix=${missed}#fix`}><Icon name="clock" size={16} />You did not punch out on {fmtDateShort(missed)}. Ask for a correction<Icon name="arrow" size={16} /></Link>}
+      {!cur && (off || hol) && <p className="banner note"><Icon name={off === 'wfh' ? 'home' : 'calendar'} size={16} />{hol ? `Holiday today · ${hol}. Enjoy the day off.` : off === 'wfh' ? 'You are working from home today. Punch in as usual when you start.' : `You are on ${leaveLabel(off!).toLowerCase()} today.${off === 'half' ? ' Punch in for the half you work.' : ''}`}</p>}
 
       <InboxCard items={inbox} />
       <div className="grid-today">

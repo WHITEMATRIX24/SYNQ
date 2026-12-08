@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
-import { attendanceFor, currentAttendance, leadTeam, missedPunchOut, openMessages, tasksFor, teamMembers } from '@/lib/data';
-import { addDays, attLine, avgRating, isDate, plural, workedMs } from '@/lib/format';
+import { approvedLeave, attendanceFor, currentAttendance, holidaysIn, leadTeam, leaveOn, missedPunchOut, openMessages, pendingFor, tasksFor, teamMembers } from '@/lib/data';
+import { addDays, attLine, avgRating, fmtDateShort, isDate, leaveLabel, plural, workedMs } from '@/lib/format';
 import { InboxCard, MessageComposer, RateQueue, TaskBoard } from '@/components/client';
 import { Avatar, DayChecklist, DivisionBadge, Icon, PageHead, RoleChip, RoleGuide, Stars, Timeline, dayLabel, rating } from '@/components/views';
 
@@ -20,10 +20,12 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
   const memberIds = members.map((m) => m.id);
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
   // Two weeks of the team's tasks feed the rating queue; the last 7 days feed the weekly summary.
-  const [tasks, att, missed, recent, att7] = await Promise.all([
+  const [tasks, att, missed, recent, att7, leave, [holiday], pending] = await Promise.all([
     tasksFor(ids, date, date), attendanceFor(ids, date, date), missedPunchOut(me.id, today, cur?.id),
     memberIds.length ? tasksFor(memberIds, addDays(today, -13), today) : [], memberIds.length ? attendanceFor(memberIds, week[0], today) : [],
+    approvedLeave(ids, date < week[0] ? date : week[0], today), holidaysIn(date, date), pendingFor(me),
   ]);
+  const offOn = (id: string, d: string) => leaveOn(leave, id, d);
   const nameOf = new Map(members.map((m) => [m.id, m.name]));
   const queue = recent.filter((t) => t.rating == null).sort((a, b) => b.date.localeCompare(a.date) || a.id - b.id)
     .map((task) => ({ task, who: nameOf.get(task.user_id) ?? '', when: dayLabel(task.date, today) }));
@@ -37,14 +39,15 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
     };
   });
   const attOf = (id: string) => att.find((a) => a.user_id === id) ?? null;
+  const line = (id: string) => { const a = attOf(id), off = offOn(id, date); return !a && off ? leaveLabel(off) : !a && holiday ? `Holiday · ${holiday.name}` : attLine(a, tz); };
   const tasksOf = (id: string) => tasks.filter((t) => t.user_id === id);
   const unrated = tasks.filter((t) => t.user_id !== me.id && t.rating == null).length;
 
   return (
     <>
       <PageHead title={team?.name ?? 'My team'} date={date} today={today} basePath="/team"
-        right={<span className="head-chips"><RoleChip role={me.role} division={me.division} />{team && <><DivisionBadge d={team.division} long /><span className="chip solid">{plural(members.length, 'member')}</span>{queue.length > 0 && <a className="chip" href="#to-rate">{plural(queue.length, 'task')} to rate</a>}<a className="chip" href={`/api/export?from=${addDays(today, -29)}`} download><Icon name="download" size={14} />Team CSV</a></>}</span>} />
-      {missed && <p className="banner"><Icon name="clock" size={16} />You did not punch out on {missed}. Tell the super admin if the hours matter.</p>}
+        right={<span className="head-chips"><RoleChip role={me.role} division={me.division} />{team && <><DivisionBadge d={team.division} long /><span className="chip solid">{plural(members.length, 'member')}</span>{pending > 0 && <a className="chip accent" href="/leave#approvals">{plural(pending, 'request')} to approve</a>}{queue.length > 0 && <a className="chip" href="#to-rate">{plural(queue.length, 'task')} to rate</a>}<a className="chip" href={`/api/export?from=${addDays(today, -29)}`} download><Icon name="download" size={14} />Team CSV</a></>}</span>} />
+      {missed && <Link className="banner link" href={`/leave?fix=${missed}#fix`}><Icon name="clock" size={16} />You did not punch out on {fmtDateShort(missed)}. Ask for a correction<Icon name="arrow" size={16} /></Link>}
 
       <InboxCard items={inbox} />
       {!team ? (
@@ -55,7 +58,9 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
       ) : (
         <section className="card glass span-all">
           <div className="card-head"><h2>Who&apos;s in</h2><span className="muted">{date === today ? 'Live' : 'That day'}</span></div>
-          <Timeline rows={[{ id: me.id, name: me.name, attendance: attOf(me.id), avatar: me.avatar_url }, ...members.map((m) => ({ id: m.id, name: m.name, attendance: attOf(m.id), href: `/people/${m.id}`, avatar: m.avatar_url }))]} tz={tz} isToday={date === today} />
+          <Timeline rows={[{ id: me.id, name: me.name, attendance: attOf(me.id), avatar: me.avatar_url, leave: offOn(me.id, date) },
+            ...members.map((m) => ({ id: m.id, name: m.name, attendance: attOf(m.id), href: `/people/${m.id}`, avatar: m.avatar_url, leave: offOn(m.id, date) }))]}
+            tz={tz} isToday={date === today} holiday={holiday?.name} />
         </section>
       )}
 
@@ -78,7 +83,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
                   {weekRows.map(({ m, present, hours, tasks: n, avg, open }) => (
                     <tr key={m.id}>
                       <td><Link className="person-cell" href={`/people/${m.id}`}><Avatar name={m.name} size={32} src={m.avatar_url} /><span><b>{m.name}</b><span className="muted">{m.role === 'intern' ? 'Intern' : 'Employee'}</span></span></Link></td>
-                      <td><span className="week-dots" aria-label={`${present.size} of 7 days present`}>{week.map((d) => <i key={d} className={present.has(d) ? 'on' : ''} title={dayLabel(d, today)} />)}</span></td>
+                      <td><span className="week-dots" aria-label={`${present.size} of 7 days present`}>{week.map((d) => { const off = offOn(m.id, d); return <i key={d} className={present.has(d) ? 'on' : off ? (off === 'wfh' ? 'wfh' : 'off') : ''} title={`${dayLabel(d, today)}${off ? ` · ${leaveLabel(off)}` : ''}`} />; })}</span></td>
                       <td className="num">{hours ? `${hours.toFixed(1)}h` : '–'}</td>
                       <td className="num">{n}</td>
                       <td><span className="rating-cell"><b>{rating(avg)}</b><Stars value={avg} size={11} /></span></td>
@@ -101,7 +106,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
                 <Avatar name={m.name} size={44} src={m.avatar_url} />
                 <span className="member-id">
                   <Link href={`/people/${m.id}`}><b>{m.name}</b></Link>
-                  <span className="muted">{attLine(attOf(m.id), tz)}</span>
+                  <span className="muted">{line(m.id)}</span>
                 </span>
                 <span className="member-score"><b>{rating(avgRating(mine))}</b><Stars value={avgRating(mine)} size={11} /></span>
               </header>
@@ -113,7 +118,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
         <section className="card member mine">
           <header className="member-head">
             <Avatar name={me.name} size={44} src={me.avatar_url} />
-            <span className="member-id"><b>Your own work</b><span className="muted">{attLine(attOf(me.id), tz)}</span></span>
+            <span className="member-id"><b>Your own work</b><span className="muted">{line(me.id)}</span></span>
           </header>
           <TaskBoard userId={me.id} date={date} tasks={tasksOf(me.id)} mode="self" meId={me.id} canAdd deletable="own-unrated" />
         </section>

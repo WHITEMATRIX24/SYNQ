@@ -2,14 +2,19 @@
 import Link from 'next/link';
 import { Fragment, ViewTransition, type ReactNode } from 'react';
 import { NavLink } from './nav-link';
-import { aboutHours, addDays, divisionShort, firstName, fmtDateCaps, fmtDateLong, fmtDateShort, fmtTime, initials, kindLabel, minutesOfDay, personLabel } from '@/lib/format';
-import type { Attendance, Division, ProjectKind, Role } from '@/lib/types';
+import { aboutHours, addDays, divisionShort, firstName, fmtDateCaps, fmtDateLong, fmtDateShort, fmtTime, initials, kindLabel, leaveShort, minutesOfDay, personLabel } from '@/lib/format';
+import type { Attendance, Division, LeaveKind, ProjectKind, Role } from '@/lib/types';
 
 const PATHS: Record<string, ReactNode> = {
   grid: <><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></>,
   users: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5" /><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c2 .7 3.2 2.4 3.5 5.2" /></>,
   team: <><circle cx="12" cy="7" r="3" /><circle cx="5" cy="15" r="2.5" /><circle cx="19" cy="15" r="2.5" /><path d="M12 10v3M7 14l3-1.5M17 14l-3-1.5" /></>,
   clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
+  calendar: <><rect x="3.5" y="5" width="17" height="15.5" rx="3.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>,
+  home: <path d="M4 11 12 4.5l8 6.5v8.5a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1Z" />,
+  heart: <path d="M12 19.5s-7.5-4.4-7.5-9.7A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6c0 5.3-7.5 9.7-7.5 9.7Z" />,
+  half: <><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17Z" fill="currentColor" /></>,
+  fix: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /><path d="M16.5 19.5 21 15" /></>,
   history: <><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6" /><path d="M3 4v4h4" /><path d="M12 8v4l3 2" /></>,
   activity: <path d="M3 12h4l3-7 4 14 3-7h4" />,
   download: <><path d="M12 4v11M7 10l5 5 5-5" /><path d="M5 20h14" /></>,
@@ -244,10 +249,10 @@ export function Segmented({ items, active, label = 'Filter' }: { items: { label:
   );
 }
 
-export type TimelineRow = { id: string; name: string; attendance: Attendance | null; href?: string; avatar?: string | null };
+export type TimelineRow = { id: string; name: string; attendance: Attendance | null; href?: string; avatar?: string | null; leave?: LeaveKind | null };
 /** Gantt of the day: each pill runs from punch-in to punch-out (or now) and is always wide enough for the name it shows.
  *  A team lead who punched in again gets a second pill at its real time, after a dashed break. */
-export function Timeline({ rows, tz, isToday }: { rows: TimelineRow[]; tz: string; isToday: boolean }) {
+export function Timeline({ rows, tz, isToday, holiday }: { rows: TimelineRow[]; tz: string; isToday: boolean; holiday?: string | null }) {
   // eslint-disable-next-line react-hooks/purity -- server component, rendered once per request
   const now = Date.now();
   const present = rows.filter((r) => r.attendance);
@@ -281,6 +286,13 @@ export function Timeline({ rows, tz, isToday }: { rows: TimelineRow[]; tz: strin
   const nowM = isToday ? minutesOfDay(new Date(now).toISOString(), tz) : null;
 
   if (!rows.length) return <p className="empty">No one to show yet.</p>;
+  // nobody punched in: on a holiday or a day everyone is away, say so instead of drawing an empty axis
+  const missing = rows.filter((r) => !r.attendance);
+  const groups = [
+    { key: 'off', label: 'On leave', rows: missing.filter((r) => r.leave && r.leave !== 'wfh') },
+    { key: 'wfh', label: 'Working from home', rows: missing.filter((r) => r.leave === 'wfh') },
+    { key: 'none', label: holiday ? 'Not in' : 'Not punched in', rows: missing.filter((r) => !r.leave) },
+  ].filter((g) => g.rows.length);
   return (
     <div className="timeline">
       <div className="tl-scroll">
@@ -298,7 +310,7 @@ export function Timeline({ rows, tz, isToday }: { rows: TimelineRow[]; tz: strin
                 {shifts.map((s, k) => {
                   const second = k > 0;
                   const dur = s.stale ? 'no punch-out' : shifts.length > 1 ? short(s.ms) : aboutHours(s.ms); // two shifts: exact and compact
-                  const title = `${r.name}${shifts.length > 1 ? `, shift ${k + 1}` : ''}: ${fmtTime(s.inIso, tz)} – ${s.outIso ? fmtTime(s.outIso, tz) : s.stale ? 'no punch-out' : 'now'}`;
+                  const title = `${r.name}${r.leave ? ` (${leaveShort(r.leave, true)})` : ''}${shifts.length > 1 ? `, shift ${k + 1}` : ''}: ${fmtTime(s.inIso, tz)} – ${s.outIso ? fmtTime(s.outIso, tz) : s.stale ? 'no punch-out' : 'now'}`;
                   const w = `${pos(s.end) - pos(s.start)}%`;
                   const next = shifts[k + 1];
                   // the first of two shifts fits its text but never runs into the second, which sits at its real time
@@ -330,14 +342,18 @@ export function Timeline({ rows, tz, isToday }: { rows: TimelineRow[]; tz: strin
           </div>
         </div>
       </div>
-      {rows.length > present.length && (
-        <p className="tl-absent">
-          <span>Not punched in</span>
-          {rows.filter((r) => !r.attendance).map((r) => (
-            <span key={r.id} className="tl-absent-name"><Avatar name={r.name} size={22} src={r.avatar} />{r.name}</span>
+      {holiday && <p className="tl-holiday"><Icon name="calendar" size={16} />Holiday · {holiday}. Nobody is marked absent {isToday ? 'today' : 'that day'}.</p>}
+      {groups.map((g) => (
+        <p key={g.key} className="tl-absent">
+          <span>{g.label}</span>
+          {g.rows.map((r) => (
+            <span key={r.id} className={`tl-absent-name${r.leave ? ` kind-${r.leave === 'wfh' || r.leave === 'half' ? r.leave : 'leave'}` : ''}`}>
+              <Avatar name={r.name} size={22} src={r.avatar} />{r.name}
+              {r.leave === 'half' && <span className="tl-off">Half day</span>}
+            </span>
           ))}
         </p>
-      )}
+      ))}
     </div>
   );
 }

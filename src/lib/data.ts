@@ -2,7 +2,7 @@ import 'server-only';
 import { cache } from 'react';
 import { adminClient } from './supabase';
 import { addDays, sprintBefore, workedMs } from './format';
-import type { Attendance, Division, Message, Profile, Project, ProjectKind, Sprint, SprintTarget, Task, Team } from './types';
+import type { Attendance, Correction, Division, Holiday, LeaveRequest, Message, Profile, Project, ProjectKind, Sprint, SprintTarget, Task, Team } from './types';
 
 const db = () => adminClient();
 type DbError = { message: string; code?: string };
@@ -48,7 +48,7 @@ export async function attendanceFor(userIds: string[] | null, from: string, to: 
   if (userIds && !userIds.length) return [];
   type Row = Omit<Attendance, 'in_2' | 'out_1'> & { punch_in_2: string | null; punch_out_2: string | null };
   const rows = await all<Row>((a, b) => {
-    let q = db().from('attendance').select('id, user_id, date, punch_in, punch_out, punch_in_2, punch_out_2').gte('date', from).lte('date', to);
+    let q = db().from('attendance').select('id, user_id, date, punch_in, punch_out, punch_in_2, punch_out_2, corrected_at').gte('date', from).lte('date', to);
     if (userIds) q = q.in('user_id', userIds);
     return q.order('punch_in').range(a, b) as unknown as Res<Row>;
   });
@@ -110,10 +110,12 @@ export async function teamMembers(teamId: number) {
 export async function companyOverview(date: string, division: Division | null = null) {
   const from30 = addDays(date, -29);
   const [everybody, everyTeam] = await Promise.all([activePeople(), allTeams()]);
-  const [attAll, att14All, tasksAll] = await Promise.all([
+  const [attAll, att14All, tasksAll, [holiday], leaveDay] = await Promise.all([
     attendanceFor(null, date, date),
     attendanceFor(null, addDays(date, -13), date),
     tasksFor(everybody.map((p) => p.id), from30, date),
+    holidaysIn(date, date),
+    approvedLeave(null, date, date),
   ]);
   const mean = (rows: Task[]) => {
     const r = rows.filter((t) => t.rating != null);
@@ -152,6 +154,7 @@ export async function companyOverview(date: string, division: Division | null = 
   const view = (p: Person) => ({
     ...p,
     attendance: att.get(p.id) ?? null,
+    leave: leaveOn(leaveDay, p.id, date),
     tasks: dayBy.get(p.id)?.length ?? 0,
     rated: dayBy.get(p.id)?.filter((t) => t.rating != null).length ?? 0,
     avg: avg(dayBy.get(p.id)),
@@ -175,9 +178,11 @@ export async function companyOverview(date: string, division: Division | null = 
   const distribution = [1, 2, 3, 4, 5].map((n) => tasks30.filter((t) => t.rating === n).length);
   const ratedDay = tasksDay.filter((t) => t.rating != null);
 
+  const off = (p: Person) => !!leaveOn(leaveDay, p.id, date);
   return {
     date,
     division,
+    holiday: holiday ?? null,
     divisions,
     teams: teamViews,
     unassigned,
@@ -186,6 +191,10 @@ export async function companyOverview(date: string, division: Division | null = 
       people: people.length,
       present: people.filter((p) => att.has(p.id)).length,
       working: people.filter((p) => att.has(p.id) && !att.get(p.id)!.punch_out).length,
+      // on a holiday nobody is absent; approved leave, a half day or WFH is never counted as absent
+      absent: holiday ? 0 : people.filter((p) => !att.has(p.id) && !off(p)).length,
+      onLeave: people.filter((p) => !att.has(p.id) && off(p) && leaveOn(leaveDay, p.id, date) !== 'wfh').length,
+      wfh: people.filter((p) => leaveOn(leaveDay, p.id, date) === 'wfh').length,
       tasks: tasksDay.length,
       rated: ratedDay.length,
       avg: avg(tasksDay),
@@ -202,10 +211,13 @@ export type Overview = Awaited<ReturnType<typeof companyOverview>>;
 /** One person's last N days. */
 export async function personHistory(userId: string, today: string, days = 30) {
   const from = addDays(today, -(days - 1));
-  const [person, att, tasks] = await Promise.all([profileById(userId), attendanceFor([userId], from, today), tasksFor([userId], from, today)]);
+  const [person, att, tasks, holidays, leave] = await Promise.all([profileById(userId), attendanceFor([userId], from, today), tasksFor([userId], from, today),
+    holidaysIn(from, today), approvedLeave([userId], from, today)]);
   if (!person) return null;
   const team = person.role === 'lead' ? await leadTeam(person.id) : person.team_id ? await teamById(person.team_id) : null;
-  const dates = [...new Set([...att.map((a) => a.date), ...tasks.map((t) => t.date)])].sort().reverse();
+  const offDates = leave.flatMap((l) => Array.from({ length: (Date.parse(l.ends_on) - Date.parse(l.starts_on)) / 864e5 + 1 }, (_, i) => addDays(l.starts_on, i)))
+    .filter((d) => d >= from && d <= today);
+  const dates = [...new Set([...att.map((a) => a.date), ...tasks.map((t) => t.date), ...offDates, ...holidays.map((h) => h.day)])].sort().reverse();
   const rated = tasks.filter((t) => t.rating != null);
   return {
     person, team,
@@ -213,11 +225,15 @@ export async function personHistory(userId: string, today: string, days = 30) {
       daysPresent: att.length,
       hours: att.reduce((s, a) => s + (a.punch_out ? workedMs(a) / 36e5 : 0), 0),
       tasks: tasks.length,
+      leaveDays: leave.filter((l) => l.kind !== 'wfh').reduce((s, l) => s + (l.kind === 'half' ? 0.5 : offDates.filter((d) => d >= l.starts_on && d <= l.ends_on).length), 0),
       rated: rated.length,
       avg: rated.length ? rated.reduce((s, t) => s + (t.rating as number), 0) / rated.length : null,
     },
     trend: dailyAverages(tasks, today, 14),
-    days: dates.map((d) => ({ date: d, attendance: att.find((a) => a.date === d) ?? null, tasks: tasks.filter((t) => t.date === d) })),
+    days: dates.map((d) => ({
+      date: d, attendance: att.find((a) => a.date === d) ?? null, tasks: tasks.filter((t) => t.date === d),
+      leave: leaveOn(leave, userId, d), holiday: holidays.find((h) => h.day === d)?.name ?? null,
+    })),
   };
 }
 export type History = NonNullable<Awaited<ReturnType<typeof personHistory>>>;
@@ -370,3 +386,96 @@ export const sprintBoard = (start: string) => ready(async () => {
   };
 });
 export type SprintBoard = NonNullable<Awaited<ReturnType<typeof sprintBoard>>>;
+
+/* ---------------- leave, WFH, holidays, punch corrections ---------------- */
+// Until migration 20261211000000_leave_corrections.sql runs these tables don't exist: the attendance screens then read no
+// leave and no holidays (everyone not punched in stays absent), and the Leave page asks for the migration.
+const orNone = async <T>(load: () => Promise<T[]>) => (await ready(load)) ?? [];
+export type DayOff = Pick<LeaveRequest, 'user_id' | 'kind' | 'starts_on' | 'ends_on'>;
+
+export const holidaysIn = (from: string, to: string) => orNone(() => all<Holiday>((a, b) =>
+  db().from('holidays').select('day, name').gte('day', from).lte('day', to).order('day').range(a, b) as unknown as Res<Holiday>));
+/** Approved leave and WFH that touches [from, to]. */
+export const approvedLeave = (userIds: string[] | null, from: string, to: string) => orNone(() => all<DayOff>((a, b) => {
+  let q = db().from('leave_requests').select('user_id, kind, starts_on, ends_on').eq('status', 'approved').lte('starts_on', to).gte('ends_on', from);
+  if (userIds) q = q.in('user_id', userIds.length ? userIds : ['00000000-0000-0000-0000-000000000000']);
+  return q.order('starts_on').range(a, b) as unknown as Res<DayOff>;
+}));
+/** The approved leave someone has on a day (the latest approved wins if two overlap). */
+export const leaveOn = (leave: DayOff[], userId: string, date: string) =>
+  leave.findLast((l) => l.user_id === userId && l.starts_on <= date && l.ends_on >= date)?.kind ?? null;
+
+const LEAVE_COLS = 'id, user_id, kind, starts_on, ends_on, reason, status, decided_at, decision_note, created_at, decider:profiles!leave_requests_decided_by_fkey(name)';
+const FIX_COLS = 'id, user_id, date, want_in, want_out, reason, status, decided_at, decision_note, created_at, decider:profiles!corrections_decided_by_fkey(name)';
+type Decided<T> = Omit<T, 'decided_by_name'> & { decider: { name: string } | null };
+const decided = <T,>({ decider, ...r }: Decided<T>) => ({ ...r, decided_by_name: decider?.name ?? null }) as T;
+type Who = { name: string; avatar_url: string | null; role: Profile['role']; team_id: number | null };
+type WithWho<T> = Decided<T> & { who: Who | null };
+
+/** Everything the Leave page shows one viewer. Null until the migration has run. */
+export const leaveDesk = (viewer: Profile, today: string, month: string) => ready(async () => {
+  const worker = viewer.role === 'lead' || viewer.role === 'employee' || viewer.role === 'intern';
+  const boss = viewer.role === 'admin' || viewer.role === 'superadmin';
+  const team = viewer.role === 'lead' ? await leadTeam(viewer.id) : null;
+  const first = month + '-01', last = addDays(addDays(first, 32).slice(0, 8) + '01', -1);
+  const yearStart = today.slice(0, 4) + '-01-01';
+  const queueOf = <T,>(table: 'leave_requests' | 'corrections', cols: string) => (boss || team)
+    ? all<WithWho<T>>((a, b) => db().from(table).select(`${cols}, who:profiles!${table}_user_id_fkey(name, avatar_url, role, team_id)`)
+      .eq('status', 'pending').neq('user_id', viewer.id).order('created_at').range(a, b) as unknown as Res<WithWho<T>>)
+    : Promise.resolve([] as WithWho<T>[]);
+  const [myLeave, myFixes, leaveQ, fixQ, holidays, monthLeave, recent, people] = await Promise.all([
+    worker ? all<Decided<LeaveRequest>>(() => db().from('leave_requests').select(LEAVE_COLS).eq('user_id', viewer.id)
+      .or(`starts_on.gte.${yearStart},status.eq.pending`).order('starts_on', { ascending: false }).limit(60) as unknown as Res<Decided<LeaveRequest>>) : [],
+    worker ? all<Decided<Correction>>(() => db().from('corrections').select(FIX_COLS).eq('user_id', viewer.id)
+      .order('created_at', { ascending: false }).limit(20) as unknown as Res<Decided<Correction>>) : [],
+    queueOf<LeaveRequest>('leave_requests', LEAVE_COLS),
+    queueOf<Correction>('corrections', FIX_COLS),
+    holidaysIn(first < today ? first : today, addDays(today, 365) > last ? addDays(today, 365) : last), // the month, and the year ahead
+    approvedLeave(null, first, last),
+    worker ? attendanceFor([viewer.id], addDays(today, -30), today) : [],
+    activePeople(),
+  ]);
+  // a lead decides for their own team's employees and interns; the CEO and the super admin for anyone
+  const mine = (w: Who | null) => !!w && (boss || (!!team && (w.role === 'employee' || w.role === 'intern') && w.team_id === team.id));
+  const named = <T,>(rows: WithWho<T>[]) => rows.filter((r) => mine(r.who)).map(({ who, ...r }) => ({ ...decided<T>(r as unknown as Decided<T>), name: who!.name, avatar: who!.avatar_url }));
+  const nameOf = new Map(people.map((p) => [p.id, p]));
+  const leave = myLeave.map((r) => decided<LeaveRequest>(r));
+  const fixQueue = named<Correction>(fixQ);
+  // the day each correction would change, as it stands now, so the approver sees what was punched
+  const dates = fixQueue.map((c) => c.date).sort();
+  const fixDays = dates.length ? await attendanceFor([...new Set(fixQueue.map((c) => c.user_id))], dates[0], dates.at(-1)!) : [];
+  return {
+    team,
+    myLeave: leave,
+    myFixes: myFixes.map((r) => decided<Correction>(r)),
+    leaveQueue: named<LeaveRequest>(leaveQ),
+    fixQueue: fixQueue.map((c) => ({ ...c, day: fixDays.find((d) => d.user_id === c.user_id && d.date === c.date) ?? null })),
+    holidays,
+    month: monthLeave.flatMap((l) => {
+      const p = nameOf.get(l.user_id);
+      return p ? [{ ...l, name: p.name, avatar: p.avatar_url, teamId: p.team_id, role: p.role }] : [];
+    }),
+    used: leave.filter((r) => r.status === 'approved' && r.starts_on >= yearStart),
+    recent,
+  };
+});
+export type LeaveDesk = NonNullable<Awaited<ReturnType<typeof leaveDesk>>>;
+
+/** How many requests wait for this viewer: for the dashboards' attention lists. 0 before the migration. */
+export async function pendingFor(viewer: Profile) {
+  const boss = viewer.role === 'admin' || viewer.role === 'superadmin';
+  const team = viewer.role === 'lead' ? await leadTeam(viewer.id) : null;
+  if (!boss && !team) return 0;
+  const ids = team ? (await teamMembers(team.id)).map((p) => p.id) : null;
+  if (ids && !ids.length) return 0;
+  const count = async (table: string) => {
+    let q = db().from(table).select('id', { count: 'exact', head: true }).eq('status', 'pending').neq('user_id', viewer.id);
+    if (ids) q = q.in('user_id', ids);
+    const { count: n, error } = await q;
+    if (error && dbError(error) instanceof NotSetUp) return 0;
+    if (error) throw new Error(error.message);
+    return n ?? 0;
+  };
+  const [a, b] = await Promise.all([count('leave_requests'), count('corrections')]);
+  return a + b;
+}
