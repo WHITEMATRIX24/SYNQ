@@ -1,6 +1,6 @@
 // Pure helpers shared by server and client components. Every time is formatted in the company timezone
 // passed in, so server and browser render identical text.
-import type { Division, LeaveKind, Milestone, ProjectKind, RequestStatus, Role, SprintStatus, Task, TraineeKpi } from './types';
+import type { DayKind, Division, Holiday, LeaveKind, Milestone, ProjectKind, RequestStatus, Role, SprintStatus, Task, TraineeKpi } from './types';
 
 export const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 export const isDate = (s: unknown): s is string =>
@@ -12,6 +12,10 @@ export const fmtDateLong = (d: string) =>
   new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 export const fmtDateShort = (d: string) =>
   new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+/** One day, or a first – last range: "Thu, Dec 24" or "Thu, Dec 24 – Sat, Dec 26". */
+export const fmtSpan = (a: string, b: string) => (a === b ? fmtDateShort(a) : `${fmtDateShort(a)} – ${fmtDateShort(b)}`);
+/** Calendar days from `from` to `to`, both included. */
+export const daysBetween = (from: string, to: string) => (Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 864e5 + 1;
 export const fmtDateCaps = (d: string) =>
   new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase();
 export const fmtStamp = (iso: string, tz: string) =>
@@ -77,6 +81,9 @@ export const attLine = (a: { punch_in: string; punch_out: string | null } | null
 
 /* ---------------- leave, WFH, holidays, punch corrections ---------------- */
 export const LEAVE_KINDS: LeaveKind[] = ['casual', 'sick', 'half', 'wfh'];
+/** How many days back company days (holidays, WFH days) and WFH for chosen people can start: a sudden closure or a WFH day
+ *  is often marked once it has happened. */
+export const BACKDATE = 60;
 /** Icon names (components/views PATHS) for each kind. */
 export const LEAVE_ICON: Record<LeaveKind, string> = { casual: 'sun', sick: 'heart', half: 'half', wfh: 'home' };
 export const isLeaveKind = (v: unknown): v is LeaveKind => LEAVE_KINDS.includes(v as LeaveKind);
@@ -84,8 +91,23 @@ export const leaveLabel = (k: LeaveKind) => ({ sick: 'Sick leave', casual: 'Casu
 /** What others see: sick or casual is just "On leave" unless the viewer may approve it. */
 export const leaveShort = (k: LeaveKind, hide = false) => ({ sick: hide ? 'On leave' : 'Sick leave', casual: hide ? 'On leave' : 'Casual leave', half: 'Half day', wfh: 'WFH' })[k];
 /** Days a leave request covers; a half day counts as half. */
-export const leaveDays = (r: { kind: LeaveKind; starts_on: string; ends_on: string }) =>
-  r.kind === 'half' ? 0.5 : (Date.parse(r.ends_on + 'T00:00:00Z') - Date.parse(r.starts_on + 'T00:00:00Z')) / 864e5 + 1;
+export const leaveDays = (r: { kind: LeaveKind; starts_on: string; ends_on: string }) => (r.kind === 'half' ? 0.5 : daysBetween(r.starts_on, r.ends_on));
+type DayOff = { user_id: string; kind: LeaveKind; starts_on: string; ends_on: string };
+/** The leave someone has on a day. Leave beats work from home, so a sick day inside a WFH stretch reads as sick; on one of the
+ *  company's work-from-home days (`wfh`), a day with nothing else is WFH. */
+export const leaveOn = (leave: DayOff[], userId: string, date: string, wfh?: Set<string>): LeaveKind | null => {
+  const mine = leave.filter((l) => l.user_id === userId && l.starts_on <= date && l.ends_on >= date);
+  return (mine.findLast((l) => l.kind !== 'wfh') ?? mine.at(-1))?.kind ?? (wfh?.has(date) ? 'wfh' : null);
+};
+/** Work from home the CEO or the super admin set for someone: approved the moment it was made. A request is decided later. */
+export const addedByHand = (r: { created_at: string; decided_at: string | null }) => r.decided_at === r.created_at;
+/** Company days (sorted) in a row with the same name and kind, read as one: Christmas break, Thu, Dec 24 – Sat, Dec 26. */
+export const dayRuns = (days: Holiday[]) => days.reduce<{ days: string[]; name: string; kind: DayKind }[]>((out, h) => {
+  const last = out.at(-1);
+  if (last && last.name === h.name && last.kind === h.kind && addDays(last.days.at(-1)!, 1) === h.day) last.days.push(h.day);
+  else out.push({ days: [h.day], name: h.name, kind: h.kind });
+  return out;
+}, []);
 export const statusLabel = (s: RequestStatus) => ({ pending: 'Waiting for approval', approved: 'Approved', rejected: 'Declined', cancelled: 'Cancelled' })[s];
 export const isTime = (s: unknown): s is string => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 /** "2026-12-08" + "18:30" in the company timezone → the instant, as an ISO string. */
@@ -177,4 +199,13 @@ if (process.env.NODE_ENV !== 'production') {
     && zonedIso('2026-07-01', '09:00', 'America/New_York') === '2026-07-01T13:00:00.000Z' && hhmm('2026-12-08T13:00:00Z', 'Asia/Kolkata') === '18:30', 'zonedIso');
   console.assert(leaveDays({ kind: 'casual', starts_on: '2026-12-30', ends_on: '2027-01-02' }) === 4 && leaveDays({ kind: 'half', starts_on: '2026-12-08', ends_on: '2026-12-08' }) === 0.5
     && isTime('09:05') && !isTime('24:00') && !isTime('9:05'), 'leave helpers');
+  const off: DayOff[] = [{ user_id: 'a', kind: 'wfh', starts_on: '2026-12-14', ends_on: '2026-12-18' }, { user_id: 'a', kind: 'sick', starts_on: '2026-12-16', ends_on: '2026-12-16' }];
+  const wfhDay = new Set(['2026-12-16', '2026-12-25']);
+  console.assert(leaveOn(off, 'a', '2026-12-16') === 'sick' && leaveOn(off, 'a', '2026-12-15') === 'wfh' && leaveOn(off, 'a', '2026-12-19') === null
+    && leaveOn(off, 'b', '2026-12-25', wfhDay) === 'wfh' && leaveOn(off, 'a', '2026-12-16', wfhDay) === 'sick' && leaveOn(off, 'b', '2026-12-24', wfhDay) === null
+    && daysBetween('2026-12-30', '2027-01-02') === 4 && daysBetween('2026-12-09', '2026-12-09') === 1
+    && fmtSpan('2026-12-24', '2026-12-24') === 'Thu, Dec 24' && addedByHand({ created_at: 'x', decided_at: 'x' }) && !addedByHand({ created_at: 'x', decided_at: null }), 'leaveOn, spans');
+  const runs = dayRuns([{ day: '2026-12-24', name: 'Break', kind: 'holiday' }, { day: '2026-12-25', name: 'Break', kind: 'holiday' }, { day: '2026-12-26', name: 'Break', kind: 'wfh' },
+    { day: '2026-12-28', name: 'Break', kind: 'wfh' }, { day: '2026-12-31', name: 'Eve', kind: 'holiday' }, { day: '2027-01-01', name: 'New Year', kind: 'holiday' }]);
+  console.assert(runs.map((r) => `${r.days.join('+')}:${r.kind}`).join(' ') === '2026-12-24+2026-12-25:holiday 2026-12-26:wfh 2026-12-28:wfh 2026-12-31:holiday 2027-01-01:holiday', 'dayRuns');
 }

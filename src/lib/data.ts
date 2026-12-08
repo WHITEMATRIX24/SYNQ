@@ -1,8 +1,8 @@
 import 'server-only';
 import { cache } from 'react';
 import { adminClient } from './supabase';
-import { addDays, sprintBefore, workedMs } from './format';
-import type { Attendance, Correction, Division, Holiday, LeaveRequest, Message, Profile, Project, ProjectKind, Sprint, SprintTarget, Task, Team } from './types';
+import { BACKDATE, addDays, addedByHand, leaveOn, sprintBefore, workedMs } from './format';
+import type { Attendance, Correction, DayKind, Division, Holiday, LeaveRequest, Message, Profile, Project, ProjectKind, Sprint, SprintTarget, Task, Team } from './types';
 
 const db = () => adminClient();
 type DbError = { message: string; code?: string };
@@ -39,10 +39,14 @@ export const profileById = cache((id: string) =>
 export const leadTeam = cache((leadId: string) => one<Team>(db().from('teams').select('id, name, division, lead_id').eq('lead_id', leadId).maybeSingle()));
 export const teamById = cache((id: number) => one<Team>(db().from('teams').select('id, name, division, lead_id').eq('id', id).maybeSingle()));
 
-export async function tasksFor(userIds: string[], from: string, to: string): Promise<Task[]> {
-  if (!userIds.length) return [];
-  const rows = await all<TaskRow>((a, b) =>
-    db().from('tasks').select(TASK_COLS).in('user_id', userIds).gte('date', from).lte('date', to).order('id').range(a, b) as unknown as Res<TaskRow>);
+/** Tasks in [from, to] for these people, or for everybody (null). */
+export async function tasksFor(userIds: string[] | null, from: string, to: string): Promise<Task[]> {
+  if (userIds && !userIds.length) return [];
+  const rows = await all<TaskRow>((a, b) => {
+    let q = db().from('tasks').select(TASK_COLS).gte('date', from).lte('date', to);
+    if (userIds) q = q.in('user_id', userIds);
+    return q.order('id').range(a, b) as unknown as Res<TaskRow>;
+  });
   return rows.map(toTask);
 }
 export async function attendanceFor(userIds: string[] | null, from: string, to: string): Promise<Attendance[]> {
@@ -67,9 +71,11 @@ export const currentAttendance = cache(async (userId: string, today: string): Pr
     ?? rows.find((r) => !r.punch_out && Date.now() - Date.parse(r.punch_in) < 16 * 36e5)
     ?? null;
 });
+/** The latest day in the week before today whose punch was never closed, leaving out the one still open now (`currentId`). */
+export const lastMissed = (rows: Pick<Attendance, 'id' | 'date' | 'punch_out'>[], today: string, currentId?: number) =>
+  rows.filter((r) => r.date >= addDays(today, -7) && r.date < today && !r.punch_out && r.id !== currentId).sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.date ?? null;
 export async function missedPunchOut(userId: string, today: string, currentId?: number) {
-  const rows = await attendanceFor([userId], addDays(today, -7), addDays(today, -1));
-  return rows.filter((r) => !r.punch_out && r.id !== currentId).at(-1)?.date ?? null;
+  return lastMissed(await attendanceFor([userId], addDays(today, -7), addDays(today, -1)), today, currentId);
 }
 
 /** Daily average rating for the last `days` days (oldest first). Null where nothing was rated. */
@@ -92,32 +98,42 @@ const activePeople = () =>
     .eq('active', true).in('role', ['lead', 'employee', 'intern']).order('name').range(a, b) as unknown as Res<Person>);
 const allTeams = () => all<Team>((a, b) => db().from('teams').select('id, name, division, lead_id').order('name').range(a, b) as unknown as Res<Team>);
 
-/** The CEO's rating queue: active team leads' unrated tasks from the last two weeks, newest day first. */
+/** The CEO's rating queue: active team leads' unrated tasks from the last two weeks, newest day first. One round trip: the
+ *  owner is joined in (!inner) and filtered there, instead of loading the leads first. */
 export async function leadsToRate(today: string) {
-  const leads = await all<{ id: string; name: string }>((a, b) =>
-    db().from('profiles').select('id, name').eq('active', true).eq('role', 'lead').range(a, b) as unknown as Res<{ id: string; name: string }>);
-  const name = new Map(leads.map((l) => [l.id, l.name]));
-  const tasks = await tasksFor([...name.keys()], addDays(today, -13), today);
-  return tasks.filter((t) => t.rating == null).sort((a, b) => b.date.localeCompare(a.date) || a.id - b.id)
-    .map((task) => ({ task, who: name.get(task.user_id) ?? '' }));
+  type Row = TaskRow & { owner: { name: string } };
+  const rows = await all<Row>((a, b) => db().from('tasks').select(`${TASK_COLS}, owner:profiles!tasks_user_id_fkey!inner(name, role, active)`)
+    .eq('owner.role', 'lead').eq('owner.active', true).is('rating', null).gte('date', addDays(today, -13)).lte('date', today)
+    .order('id').range(a, b) as unknown as Res<Row>);
+  return rows.map(({ owner, ...t }) => ({ task: toTask(t), who: owner.name }))
+    .sort((a, b) => b.task.date.localeCompare(a.task.date) || a.task.id - b.task.id);
 }
 
 export const teamMembers = cache(async (teamId: number) =>
   all<Person>((a, b) => db().from('profiles').select('id, name, username, role, division, team_id, avatar_url')
     .eq('team_id', teamId).in('role', ['employee', 'intern']).eq('active', true).order('name').range(a, b) as unknown as Res<Person>));
 
+type Rated = Pick<Task, 'user_id' | 'date' | 'rating'>;
 /** Everything the CEO / super admin dashboard shows for one day, optionally for one division only. */
 export async function companyOverview(date: string, division: Division | null = null) {
   const from30 = addDays(date, -29);
-  const [everybody, everyTeam] = await Promise.all([activePeople(), allTeams()]);
-  const [attAll, att14All, tasksAll, [holiday], leaveDay] = await Promise.all([
+  // one round trip: the month's tasks load with the people (only what the numbers need), and are narrowed to them below
+  const [everybody, everyTeam, attAll, att14All, taskRows, [company], leaveDay] = await Promise.all([
+    activePeople(),
+    allTeams(),
     attendanceFor(null, date, date),
     attendanceFor(null, addDays(date, -13), date),
-    tasksFor(everybody.map((p) => p.id), from30, date),
+    all<Rated>((a, b) => db().from('tasks').select('user_id, date, rating').gte('date', from30).lte('date', date).order('id').range(a, b) as unknown as Res<Rated>),
     holidaysIn(date, date),
     approvedLeave(null, date, date),
   ]);
-  const mean = (rows: Task[]) => {
+  const active = new Set(everybody.map((p) => p.id));
+  const tasksAll = taskRows.filter((t) => active.has(t.user_id));
+  // a company day is a holiday (nobody is absent) or a WFH day (everyone without leave of their own works from home)
+  const holiday = company?.kind === 'holiday' ? company : null, wfhDay = company?.kind === 'wfh' ? company : null;
+  const wfh = wfhDaysIn(company ? [company] : []);
+  const leaveOf = (p: Person) => leaveOn(leaveDay, p.id, date, wfh);
+  const mean = (rows: Rated[]) => {
     const r = rows.filter((t) => t.rating != null);
     return r.length ? r.reduce((s, t) => s + (t.rating as number), 0) / r.length : null;
   };
@@ -147,14 +163,14 @@ export async function companyOverview(date: string, division: Division | null = 
     return m;
   };
   const dayBy = by(tasksDay), monthBy = by(tasks30);
-  const avg = (rows: Task[] = []) => {
+  const avg = (rows: Rated[] = []) => {
     const r = rows.filter((t) => t.rating != null);
     return r.length ? r.reduce((s, t) => s + (t.rating as number), 0) / r.length : null;
   };
   const view = (p: Person) => ({
     ...p,
     attendance: att.get(p.id) ?? null,
-    leave: leaveOn(leaveDay, p.id, date),
+    leave: leaveOf(p),
     tasks: dayBy.get(p.id)?.length ?? 0,
     rated: dayBy.get(p.id)?.filter((t) => t.rating != null).length ?? 0,
     avg: avg(dayBy.get(p.id)),
@@ -178,11 +194,12 @@ export async function companyOverview(date: string, division: Division | null = 
   const distribution = [1, 2, 3, 4, 5].map((n) => tasks30.filter((t) => t.rating === n).length);
   const ratedDay = tasksDay.filter((t) => t.rating != null);
 
-  const off = (p: Person) => !!leaveOn(leaveDay, p.id, date);
+  const off = (p: Person) => !!leaveOf(p);
   return {
     date,
     division,
-    holiday: holiday ?? null,
+    holiday,
+    wfhDay,
     divisions,
     teams: teamViews,
     unassigned,
@@ -193,8 +210,8 @@ export async function companyOverview(date: string, division: Division | null = 
       working: people.filter((p) => att.has(p.id) && !att.get(p.id)!.punch_out).length,
       // on a holiday nobody is absent; approved leave, a half day or WFH is never counted as absent
       absent: holiday ? 0 : people.filter((p) => !att.has(p.id) && !off(p)).length,
-      onLeave: people.filter((p) => !att.has(p.id) && off(p) && leaveOn(leaveDay, p.id, date) !== 'wfh').length,
-      wfh: people.filter((p) => leaveOn(leaveDay, p.id, date) === 'wfh').length,
+      onLeave: people.filter((p) => !att.has(p.id) && off(p) && leaveOf(p) !== 'wfh').length,
+      wfh: people.filter((p) => leaveOf(p) === 'wfh').length,
       tasks: tasksDay.length,
       rated: ratedDay.length,
       avg: avg(tasksDay),
@@ -211,13 +228,14 @@ export type Overview = Awaited<ReturnType<typeof companyOverview>>;
 /** One person's last N days. */
 export async function personHistory(userId: string, today: string, days = 30) {
   const from = addDays(today, -(days - 1));
-  const [person, att, tasks, holidays, leave] = await Promise.all([profileById(userId), attendanceFor([userId], from, today), tasksFor([userId], from, today),
+  const [person, att, tasks, company, leave] = await Promise.all([profileById(userId), attendanceFor([userId], from, today), tasksFor([userId], from, today),
     holidaysIn(from, today), approvedLeave([userId], from, today)]);
   if (!person) return null;
   const team = person.role === 'lead' ? await leadTeam(person.id) : person.team_id ? await teamById(person.team_id) : null;
   const offDates = leave.flatMap((l) => Array.from({ length: (Date.parse(l.ends_on) - Date.parse(l.starts_on)) / 864e5 + 1 }, (_, i) => addDays(l.starts_on, i)))
     .filter((d) => d >= from && d <= today);
-  const dates = [...new Set([...att.map((a) => a.date), ...tasks.map((t) => t.date), ...offDates, ...holidays.map((h) => h.day)])].sort().reverse();
+  const wfh = wfhDaysIn(company);
+  const dates = [...new Set([...att.map((a) => a.date), ...tasks.map((t) => t.date), ...offDates, ...company.map((h) => h.day)])].sort().reverse();
   const rated = tasks.filter((t) => t.rating != null);
   return {
     person, team,
@@ -232,7 +250,7 @@ export async function personHistory(userId: string, today: string, days = 30) {
     trend: dailyAverages(tasks, today, 14),
     days: dates.map((d) => ({
       date: d, attendance: att.find((a) => a.date === d) ?? null, tasks: tasks.filter((t) => t.date === d),
-      leave: leaveOn(leave, userId, d), holiday: holidays.find((h) => h.day === d)?.name ?? null,
+      leave: leaveOn(leave, userId, d, wfh), holiday: company.find((h) => h.day === d && h.kind === 'holiday')?.name ?? null,
     })),
   };
 }
@@ -393,23 +411,27 @@ export type SprintBoard = NonNullable<Awaited<ReturnType<typeof sprintBoard>>>;
 const orNone = async <T>(load: () => Promise<T[]>) => (await ready(load)) ?? [];
 export type DayOff = Pick<LeaveRequest, 'user_id' | 'kind' | 'starts_on' | 'ends_on'>;
 
-export const holidaysIn = (from: string, to: string) => orNone(() => all<Holiday>((a, b) =>
-  db().from('holidays').select('day, name').gte('day', from).lte('day', to).order('day').range(a, b) as unknown as Res<Holiday>));
+type DayRow = Omit<Holiday, 'kind'> & { kind?: DayKind };
+/** Company days in [from, to]: holidays and work-from-home days. select *: until migration 20261212000000_company_wfh_days.sql
+ *  runs there is no kind column, and every company day is a holiday. */
+export const holidaysIn = (from: string, to: string) => orNone(async () => (await all<DayRow>((a, b) =>
+  db().from('holidays').select('*').gte('day', from).lte('day', to).order('day').range(a, b) as unknown as Res<DayRow>))
+  .map(({ day, name, kind }): Holiday => ({ day, name, kind: kind ?? 'holiday' })));
+/** The company's work-from-home days among these, for leaveOn. */
+export const wfhDaysIn = (days: Holiday[]) => new Set(days.filter((h) => h.kind === 'wfh').map((h) => h.day));
 /** Approved leave and WFH that touches [from, to]. */
 export const approvedLeave = (userIds: string[] | null, from: string, to: string) => orNone(() => all<DayOff>((a, b) => {
   let q = db().from('leave_requests').select('user_id, kind, starts_on, ends_on').eq('status', 'approved').lte('starts_on', to).gte('ends_on', from);
   if (userIds) q = q.in('user_id', userIds.length ? userIds : ['00000000-0000-0000-0000-000000000000']);
   return q.order('starts_on').range(a, b) as unknown as Res<DayOff>;
 }));
-/** The approved leave someone has on a day (the latest approved wins if two overlap). */
-export const leaveOn = (leave: DayOff[], userId: string, date: string) =>
-  leave.findLast((l) => l.user_id === userId && l.starts_on <= date && l.ends_on >= date)?.kind ?? null;
 
 const LEAVE_COLS = 'id, user_id, kind, starts_on, ends_on, reason, status, decided_at, decision_note, created_at, decider:profiles!leave_requests_decided_by_fkey(name)';
 const FIX_COLS = 'id, user_id, date, want_in, want_out, reason, status, decided_at, decision_note, created_at, decider:profiles!corrections_decided_by_fkey(name)';
 type Decided<T> = Omit<T, 'decided_by_name'> & { decider: { name: string } | null };
 const decided = <T,>({ decider, ...r }: Decided<T>) => ({ ...r, decided_by_name: decider?.name ?? null }) as T;
 type Who = { name: string; avatar_url: string | null; role: Profile['role']; team_id: number | null };
+type SetWfh = Pick<LeaveRequest, 'id' | 'user_id' | 'starts_on' | 'ends_on' | 'decision_note' | 'decided_at' | 'created_at' | 'decided_by_name'>;
 type WithWho<T> = Decided<T> & { who: Who | null };
 
 /** Everything the Leave page shows one viewer. Null until the migration has run. */
@@ -419,27 +441,44 @@ export const leaveDesk = (viewer: Profile, today: string, month: string) => read
   const team = viewer.role === 'lead' ? await leadTeam(viewer.id) : null;
   const first = month + '-01', last = addDays(addDays(first, 32).slice(0, 8) + '01', -1);
   const yearStart = today.slice(0, 4) + '-01-01';
+  // the CEO and the super admin also get what was set for the last BACKDATE days, so a day marked by mistake can be undone
+  const back = boss ? addDays(today, -BACKDATE) : today;
   const queueOf = <T,>(table: 'leave_requests' | 'corrections', cols: string) => (boss || team)
     ? all<WithWho<T>>((a, b) => db().from(table).select(`${cols}, who:profiles!${table}_user_id_fkey(name, avatar_url, role, team_id)`)
       .eq('status', 'pending').neq('user_id', viewer.id).order('created_at').range(a, b) as unknown as Res<WithWho<T>>)
     : Promise.resolve([] as WithWho<T>[]);
-  const [myLeave, myFixes, leaveQ, fixQ, holidays, monthLeave, recent, people] = await Promise.all([
+  const [myLeave, myFixes, leaveQ, fixQ, holidays, monthLeave, recent, people, teams, setWfh] = await Promise.all([
     worker ? all<Decided<LeaveRequest>>(() => db().from('leave_requests').select(LEAVE_COLS).eq('user_id', viewer.id)
       .or(`starts_on.gte.${yearStart},status.eq.pending`).order('starts_on', { ascending: false }).limit(60) as unknown as Res<Decided<LeaveRequest>>) : [],
     worker ? all<Decided<Correction>>(() => db().from('corrections').select(FIX_COLS).eq('user_id', viewer.id)
       .order('created_at', { ascending: false }).limit(20) as unknown as Res<Decided<Correction>>) : [],
     queueOf<LeaveRequest>('leave_requests', LEAVE_COLS),
     queueOf<Correction>('corrections', FIX_COLS),
-    holidaysIn(first < today ? first : today, addDays(today, 365) > last ? addDays(today, 365) : last), // the month, and the year ahead
+    holidaysIn(first < back ? first : back, addDays(today, 365) > last ? addDays(today, 365) : last), // the month, and the year ahead
     approvedLeave(null, first, last),
     worker ? attendanceFor([viewer.id], addDays(today, -30), today) : [],
     activePeople(),
+    boss ? allTeams() : [],
+    // work from home that hasn't ended, or ended at most BACKDATE days ago; the ones the CEO or the super admin set by hand are
+    // kept below (addedByHand)
+    boss ? all<Decided<SetWfh>>((a, b) => db().from('leave_requests').select('id, user_id, starts_on, ends_on, decision_note, decided_at, created_at, decider:profiles!leave_requests_decided_by_fkey(name)')
+      .eq('kind', 'wfh').eq('status', 'approved').gte('ends_on', back).order('starts_on').range(a, b) as unknown as Res<Decided<SetWfh>>) : [],
   ]);
   // a lead decides for their own team's employees and interns; the CEO and the super admin for anyone
   const mine = (w: Who | null) => !!w && (boss || (!!team && (w.role === 'employee' || w.role === 'intern') && w.team_id === team.id));
   const named = <T,>(rows: WithWho<T>[]) => rows.filter((r) => mine(r.who)).map(({ who, ...r }) => ({ ...decided<T>(r as unknown as Decided<T>), name: who!.name, avatar: who!.avatar_url }));
   const nameOf = new Map(people.map((p) => [p.id, p]));
   const leave = myLeave.map((r) => decided<LeaveRequest>(r));
+  // one entry each time WFH was set by hand: the same moment and the same days, for one or many people
+  const batches = new Map<string, { key: string; from: string; to: string; note: string | null; by: string | null; people: { id: number; name: string; avatar: string | null }[] }>();
+  for (const r of setWfh.map((x) => decided<SetWfh>(x))) {
+    const p = nameOf.get(r.user_id);
+    if (!p || !addedByHand(r)) continue;
+    const key = `${r.created_at}|${r.starts_on}|${r.ends_on}`;
+    const b = batches.get(key) ?? { key, from: r.starts_on, to: r.ends_on, note: r.decision_note, by: r.decided_by_name, people: [] };
+    b.people.push({ id: r.id, name: p.name, avatar: p.avatar_url });
+    batches.set(key, b);
+  }
   const fixQueue = named<Correction>(fixQ);
   // the day each correction would change, as it stands now, so the approver sees what was punched
   const dates = fixQueue.map((c) => c.date).sort();
@@ -455,8 +494,13 @@ export const leaveDesk = (viewer: Profile, today: string, month: string) => read
       const p = nameOf.get(l.user_id);
       return p ? [{ ...l, name: p.name, avatar: p.avatar_url, teamId: p.team_id, role: p.role }] : [];
     }),
-    used: leave.filter((r) => r.status === 'approved' && r.starts_on >= yearStart),
+    // what they asked for and got; work from home set for them by hand isn't theirs to count
+    used: leave.filter((r) => r.status === 'approved' && r.starts_on >= yearStart && !addedByHand(r)),
     recent,
+    // the CEO and the super admin: everyone who punches in, by team, to set work from home for; and what is set
+    people: boss ? people.map(({ id, name, role, team_id, avatar_url }) => ({ id, name, role, teamId: team_id, avatar: avatar_url })) : [],
+    teams: teams.map(({ id, name, lead_id }) => ({ id, name, leadId: lead_id })),
+    setWfh: [...batches.values()].map((b) => ({ ...b, people: b.people.sort((x, y) => x.name.localeCompare(y.name)) })),
   };
 });
 export type LeaveDesk = NonNullable<Awaited<ReturnType<typeof leaveDesk>>>;

@@ -6,6 +6,7 @@ import { addTarget, createProject, deleteTarget, pickProject, reviewSprint, save
 import { MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, fmtDateShort, inr, kindLabel, milestoneLabel, traineeLabel } from '@/lib/format';
 import type { ActionResult, Milestone, Project, ProjectKind, SprintStatus, SprintTarget, TraineeKpi } from '@/lib/types';
 import { Spinner, toast } from './client';
+import { DateField, Select } from './pickers';
 import { AvatarStack, Icon, KindBadge } from './views';
 
 export function useRun() {
@@ -141,9 +142,7 @@ function BoardRow({ p }: { p: BoardProject }) {
     <li className="proj-editing">
       <form className="proj-edit" onSubmit={(e) => { e.preventDefault(); run(() => updateProject(p.id, { name, kind, client }), (r) => r.ok && setEditing(false)); }}>
         <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required aria-label="Project name" autoFocus />
-        <select value={kind} onChange={(e) => setKind(e.target.value as ProjectKind)} aria-label="Project type">
-          {PROJECT_KINDS.map((k) => <option key={k} value={k}>{kindLabel(k)}</option>)}
-        </select>
+        <Select label="Project type" value={kind} onChange={(v) => setKind(v as ProjectKind)} options={PROJECT_KINDS.map((k) => ({ value: k, label: kindLabel(k) }))} />
         {kind === 'client' && <input value={client} onChange={(e) => setClient(e.target.value)} maxLength={80} placeholder="Client (optional)" aria-label="Client" />}
         <span className="row-gap">
           <button className="btn dark sm" disabled={pending}>{pending ? <Spinner /> : 'Save'}</button>
@@ -176,7 +175,7 @@ export function Targets({ start, end, today, targets, projects, picked, editable
     <>
       {targets.length ? (
         <ul className="tasks targets">
-          {targets.map((t) => <TargetRow key={t.id} t={t} project={byId.get(t.project_id)} usable={usable} start={start} lastDay={lastDay} editable={editable} />)}
+          {targets.map((t) => <TargetRow key={t.id} t={t} project={byId.get(t.project_id)} usable={usable} start={start} lastDay={lastDay} today={today} editable={editable} />)}
         </ul>
       ) : <p className="empty sm">{editable ? 'No targets yet. Add each milestone you plan to reach in this sprint.' : 'No targets for this sprint.'}</p>}
       {editable && (usable.length ? <AddTarget start={start} usable={usable} /> : <p className="all-clear"><Icon name="arrow" size={16} />Add the projects you work on, then set targets against them.</p>)}
@@ -184,7 +183,7 @@ export function Targets({ start, end, today, targets, projects, picked, editable
   );
 }
 
-function TargetRow({ t, project, usable, start, lastDay, editable }: { t: SprintTarget; project?: Project; usable: Project[]; start: string; lastDay: string; editable: boolean }) {
+function TargetRow({ t, project, usable, start, lastDay, today, editable }: { t: SprintTarget; project?: Project; usable: Project[]; start: string; lastDay: string; today: string; editable: boolean }) {
   const [pending, run] = useRun();
   const [editing, setEditing] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -218,14 +217,14 @@ function TargetRow({ t, project, usable, start, lastDay, editable }: { t: Sprint
             </span>
           )}
         </div>
-        {editing ? <TargetEditor t={t} project={project} usable={usable} start={start} lastDay={lastDay} onDone={() => setEditing(false)} />
+        {editing ? <TargetEditor t={t} project={project} usable={usable} start={start} lastDay={lastDay} today={today} onDone={() => setEditing(false)} />
           : t.evidence && <p className="task-note"><Icon name="note" size={13} /> <Evidence text={t.evidence} /></p>}
       </div>
     </li>
   );
 }
 
-function TargetEditor({ t, project, usable, start, lastDay, onDone }: { t: SprintTarget; project?: Project; usable: Project[]; start: string; lastDay: string; onDone: () => void }) {
+function TargetEditor({ t, project, usable, start, lastDay, today, onDone }: { t: SprintTarget; project?: Project; usable: Project[]; start: string; lastDay: string; today: string; onDone: () => void }) {
   const [pending, run] = useRun();
   const [title, setTitle] = useState(t.title);
   const [projectId, setProjectId] = useState(t.project_id);
@@ -241,13 +240,13 @@ function TargetEditor({ t, project, usable, start, lastDay, onDone }: { t: Sprin
     }}>
       <label className="field wide"><span>Target</span><input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} required /></label>
       <label className="field"><span>Project</span>
-        <select value={projectId} onChange={(e) => setProjectId(Number(e.target.value))}>{options.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <Select label="Project" value={String(projectId)} onChange={(v) => setProjectId(Number(v))} options={options.map((p) => ({ value: String(p.id), label: p.name }))} />
       </label>
       <label className="field"><span>Milestone</span>
-        <select value={milestone} onChange={(e) => setMilestone(e.target.value as Milestone)}>{MILESTONES.map((m) => <option key={m} value={m}>{milestoneLabel(m)}</option>)}</select>
+        <Select label="Milestone" value={milestone} onChange={(v) => setMilestone(v as Milestone)} options={MILESTONES.map((m) => ({ value: m, label: milestoneLabel(m) }))} />
       </label>
       <label className="field"><span>Completed on <small className="muted">empty = not done</small></span>
-        <input type="date" value={doneOn} min={start} max={lastDay} disabled={lastDay < start} onChange={(e) => setDoneOn(e.target.value)} />
+        <DateField label="Completed on" today={today} value={doneOn} min={start} max={lastDay} disabled={lastDay < start} clearable placeholder="Not done yet" onChange={setDoneOn} />
       </label>
       <label className="field"><span>Evidence link or task reference</span>
         <input value={evidence} onChange={(e) => setEvidence(e.target.value)} maxLength={500} placeholder="https://… or a task ID" />
@@ -273,8 +272,8 @@ function AddTarget({ start, usable }: { start: string; usable: Project[] }) {
       if (text) run(() => addTarget(start, { projectId: pid, milestone, title: text }), (r) => r.ok && setTitle(''));
     }}>
       <span className="tgt-selects">
-        <select value={pid} onChange={(e) => setProjectId(Number(e.target.value))} aria-label="Project">{usable.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        <select value={milestone} onChange={(e) => setMilestone(e.target.value as Milestone)} aria-label="Milestone">{MILESTONES.map((m) => <option key={m} value={m}>{milestoneLabel(m)}</option>)}</select>
+        <Select label="Project" value={String(pid)} onChange={(v) => setProjectId(Number(v))} options={usable.map((p) => ({ value: String(p.id), label: p.name }))} />
+        <Select label="Milestone" value={milestone} onChange={(v) => setMilestone(v as Milestone)} options={MILESTONES.map((m) => ({ value: m, label: milestoneLabel(m) }))} />
       </span>
       <span className="task-add">
         <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} placeholder="New target, e.g. Parent app live on UAT" aria-label="New target" />

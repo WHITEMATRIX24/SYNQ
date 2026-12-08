@@ -36,8 +36,9 @@ Punch times are stamped by the database (`now()`) inside the `punch()` function.
 
 1. Create a Supabase project.
 2. **Run the schema**: open SQL Editor, paste `supabase/setup-all.sql` and run it once. It is every file in `supabase/migrations/` in order:
-   `20261205000000_init.sql`, `20261206000000_ceo_feedback.sql`, `20261207000000_interns_avatars.sql` (creates the public `avatars` storage bucket) and `20261208000000_sprints.sql` (incentive sprints).
-   **Already set up?** Run only the migrations you haven't run yet, e.g. just `20261208000000_sprints.sql`. Never run `setup-all.sql` on a project that has data.
+   `20261205000000_init.sql`, `20261206000000_ceo_feedback.sql`, `20261207000000_interns_avatars.sql` (creates the public `avatars` storage bucket), `20261208000000_sprints.sql` (incentive sprints),
+   `20261209000000_detailed_tasks.sql`, `20261210000000_lead_second_shift.sql`, `20261211000000_leave_corrections.sql` (leave, holidays, punch fixes) and `20261212000000_company_wfh_days.sql` (company work-from-home days).
+   **Already set up?** Run only the migrations you haven't run yet, e.g. just `20261212000000_company_wfh_days.sql`. Never run `setup-all.sql` on a project that has data.
    (Or with the CLI: `npx supabase link --project-ref <ref>` then `npx supabase db push`.)
 3. **Auth settings** (Authentication → Sign In / Providers → Email): keep Email enabled. Turn **off** "Allow new users to sign up" — accounts are only created by the super admin. Email confirmation doesn't matter (accounts are created pre-confirmed).
 4. **Keys**: `.env.local` already has this project's URL and publishable key. Add the **secret key** (Project Settings → API Keys → Secret keys, `sb_secret_…`) to `SUPABASE_SECRET_KEY=`.

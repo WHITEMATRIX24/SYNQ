@@ -17,8 +17,10 @@ export default async function ReportPage({ searchParams }: PageProps<'/report'>)
   const sp = await searchParams;
   const date = isDate(sp.date) && sp.date <= today ? sp.date : today;
   const div = isDivision(sp.div) ? sp.div : null;
-  const ov = await companyOverview(date, div);
-  const tasks = await tasksFor(ov.everyone.map((p) => p.id), date, date);
+  // the day's tasks load alongside the overview, for everybody, then narrow to the people it shows
+  const [ov, dayTasks] = await Promise.all([companyOverview(date, div), tasksFor(null, date, date)]);
+  const listed = new Set(ov.everyone.map((p) => p.id));
+  const tasks = dayTasks.filter((t) => listed.has(t.user_id));
   const tasksOf = (id: string) => tasks.filter((t) => t.user_id === id);
   const now = Date.now();
   const hours = ov.everyone.reduce((s, p) => s + workedMs(p.attendance, now), 0);
@@ -88,7 +90,7 @@ export default async function ReportPage({ searchParams }: PageProps<'/report'>)
       <section className="card span-all">
         <div className="stat-row">
           <Stat label="People" value={ov.totals.people} />
-          <Stat label="Present" value={ov.totals.present} sub={ov.holiday ? `Holiday · ${ov.holiday.name}` : [`${ov.totals.absent} absent`, ov.totals.onLeave && `${ov.totals.onLeave} on leave`, ov.totals.wfh && `${ov.totals.wfh} WFH`].filter(Boolean).join(' · ')} />
+          <Stat label="Present" value={ov.totals.present} sub={ov.holiday ? `Holiday · ${ov.holiday.name}` : [ov.wfhDay && `WFH day · ${ov.wfhDay.name}`, `${ov.totals.absent} absent`, ov.totals.onLeave && `${ov.totals.onLeave} on leave`, ov.totals.wfh && `${ov.totals.wfh} WFH`].filter(Boolean).join(' · ')} />
           <Stat label="Hours worked" value={dur(hours)} />
           <Stat label="Tasks" value={ov.totals.tasks} sub={`${ov.totals.rated} rated`} />
           <Stat label="Average ★" value={rating(ov.totals.avg)} sub={`30 days: ${rating(ov.totals.avg30)}`} />

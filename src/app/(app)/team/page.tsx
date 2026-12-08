@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
-import { approvedLeave, attendanceFor, currentAttendance, holidaysIn, leadTeam, leaveOn, missedPunchOut, openMessages, pendingFor, tasksFor, teamMembers } from '@/lib/data';
-import { addDays, attLine, avgRating, fmtDateShort, isDate, leaveLabel, plural, workedMs } from '@/lib/format';
+import { approvedLeave, attendanceFor, currentAttendance, holidaysIn, leadTeam, missedPunchOut, openMessages, pendingFor, tasksFor, teamMembers, wfhDaysIn } from '@/lib/data';
+import { addDays, attLine, avgRating, fmtDateShort, isDate, leaveLabel, leaveOn, plural, workedMs } from '@/lib/format';
 import { InboxCard, MessageComposer, RateQueue, TaskBoard } from '@/components/client';
 import { Avatar, DayChecklist, DivisionBadge, Icon, PageHead, RoleChip, RoleGuide, Stars, Timeline, dayLabel, rating } from '@/components/views';
 
@@ -20,12 +20,14 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
   const memberIds = members.map((m) => m.id);
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
   // Two weeks of the team's tasks feed the rating queue; the last 7 days feed the weekly summary.
-  const [tasks, att, missed, recent, att7, leave, [holiday], pending] = await Promise.all([
+  const [tasks, att, missed, recent, att7, leave, company, pending] = await Promise.all([
     tasksFor(ids, date, date), attendanceFor(ids, date, date), missedPunchOut(me.id, today, cur?.id),
     memberIds.length ? tasksFor(memberIds, addDays(today, -13), today) : [], memberIds.length ? attendanceFor(memberIds, week[0], today) : [],
-    approvedLeave(ids, date < week[0] ? date : week[0], today), holidaysIn(date, date), pendingFor(me),
+    approvedLeave(ids, date < week[0] ? date : week[0], today), holidaysIn(date < week[0] ? date : week[0], today), pendingFor(me),
   ]);
-  const offOn = (id: string, d: string) => leaveOn(leave, id, d);
+  const holiday = company.find((h) => h.day === date && h.kind === 'holiday'), wfhDay = company.find((h) => h.day === date && h.kind === 'wfh');
+  const wfh = wfhDaysIn(company);
+  const offOn = (id: string, d: string) => leaveOn(leave, id, d, wfh);
   const nameOf = new Map(members.map((m) => [m.id, m.name]));
   const queue = recent.filter((t) => t.rating == null).sort((a, b) => b.date.localeCompare(a.date) || a.id - b.id)
     .map((task) => ({ task, who: nameOf.get(task.user_id) ?? '', when: dayLabel(task.date, today) }));
@@ -60,7 +62,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
           <div className="card-head"><h2>Who&apos;s in</h2><span className="muted">{date === today ? 'Live' : 'That day'}</span></div>
           <Timeline rows={[{ id: me.id, name: me.name, attendance: attOf(me.id), avatar: me.avatar_url, leave: offOn(me.id, date) },
             ...members.map((m) => ({ id: m.id, name: m.name, attendance: attOf(m.id), href: `/people/${m.id}`, avatar: m.avatar_url, leave: offOn(m.id, date) }))]}
-            tz={tz} isToday={date === today} holiday={holiday?.name} />
+            tz={tz} isToday={date === today} holiday={holiday?.name} wfhDay={wfhDay?.name} />
         </section>
       )}
 

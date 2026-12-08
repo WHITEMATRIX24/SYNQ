@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
-import { currentAttendance, missedPunchOut, openMessages, personHistory, profileById, teamById } from '@/lib/data';
+import { currentAttendance, lastMissed, openMessages, personHistory, profileById, teamById } from '@/lib/data';
 import { dur, fmtDateCaps, fmtDateShort, fmtTime, firstName, greeting, leaveLabel, workedMs } from '@/lib/format';
 import { InboxCard, PunchButton, TaskBoard } from '@/components/client';
 import { Avatar, DayChecklist, Icon, PageHead, RoleChip, RoleGuide, Sparkline, Stars, Stat, rating } from '@/components/views';
@@ -11,10 +11,12 @@ export const metadata: Metadata = { title: 'Today' };
 export default async function TodayPage() {
   const me = await requireRole('employee', 'intern');
   const { today, tz } = await getClock();
-  const [cur, hist, team, inbox] = await Promise.all([
-    currentAttendance(me.id, today), personHistory(me.id, today, 30), me.team_id ? teamById(me.team_id) : null, openMessages(me.id),
+  // one round trip: the team's lead loads right after the team, and a missed punch-out comes from the month's history
+  const team$ = me.team_id ? teamById(me.team_id) : Promise.resolve(null);
+  const [cur, hist, team, inbox, lead] = await Promise.all([
+    currentAttendance(me.id, today), personHistory(me.id, today, 30), team$, openMessages(me.id), team$.then((t) => (t?.lead_id ? profileById(t.lead_id) : null)),
   ]);
-  const [missed, lead] = await Promise.all([missedPunchOut(me.id, today, cur?.id), team?.lead_id ? profileById(team.lead_id) : null]);
+  const missed = lastMissed(hist!.days.flatMap((d) => d.attendance ?? []), today, cur?.id);
   const day = hist!.days.find((d) => d.date === today);
   const tasks = day?.tasks ?? [];
   const off = day?.leave ?? null, hol = day?.holiday ?? null;

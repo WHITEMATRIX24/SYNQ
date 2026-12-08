@@ -252,7 +252,7 @@ export function Segmented({ items, active, label = 'Filter' }: { items: { label:
 export type TimelineRow = { id: string; name: string; attendance: Attendance | null; href?: string; avatar?: string | null; leave?: LeaveKind | null };
 /** Gantt of the day: each pill runs from punch-in to punch-out (or now) and is always wide enough for the name it shows.
  *  A team lead who punched in again gets a second pill at its real time, after a dashed break. */
-export function Timeline({ rows, tz, isToday, holiday }: { rows: TimelineRow[]; tz: string; isToday: boolean; holiday?: string | null }) {
+export function Timeline({ rows, tz, isToday, holiday, wfhDay }: { rows: TimelineRow[]; tz: string; isToday: boolean; holiday?: string | null; wfhDay?: string | null }) {
   // eslint-disable-next-line react-hooks/purity -- server component, rendered once per request
   const now = Date.now();
   const present = rows.filter((r) => r.attendance);
@@ -343,6 +343,7 @@ export function Timeline({ rows, tz, isToday, holiday }: { rows: TimelineRow[]; 
         </div>
       </div>
       {holiday && <p className="tl-holiday"><Icon name="calendar" size={16} />Holiday · {holiday}. Nobody is marked absent {isToday ? 'today' : 'that day'}.</p>}
+      {wfhDay && <p className="tl-holiday wfh"><Icon name="home" size={16} />Work from home · {wfhDay}. Everyone works from home {isToday ? 'today' : 'that day'} and punches in as usual.</p>}
       {groups.map((g) => (
         <p key={g.key} className="tl-absent">
           <span>{g.label}</span>

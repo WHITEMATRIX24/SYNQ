@@ -27,9 +27,12 @@ export interface Attendance {
 export type LeaveKind = 'sick' | 'casual' | 'half' | 'wfh';
 export type RequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
 
+/** A company day: a holiday (nobody is absent) or a work-from-home day (everyone works from home and punches in as usual). */
+export type DayKind = 'holiday' | 'wfh';
 export interface Holiday {
   day: string;
   name: string;
+  kind: DayKind;
 }
 
 export interface LeaveRequest {

@@ -74,7 +74,7 @@ export function OverviewView({ ov, today, tz, basePath, title, viewer, pending =
           <h2>Attendance · {scopeName}</h2>
           <span className="muted">{isToday ? 'Live, from punch-in to punch-out' : fmtDateShort(ov.date)}</span>
         </div>
-        <Timeline rows={rows} tz={tz} isToday={isToday} holiday={ov.holiday?.name} />
+        <Timeline rows={rows} tz={tz} isToday={isToday} holiday={ov.holiday?.name} wfhDay={ov.wfhDay?.name} />
       </section>
       {children}
 

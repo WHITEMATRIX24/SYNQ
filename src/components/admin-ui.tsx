@@ -6,6 +6,7 @@ import type { Directory } from '@/lib/data';
 import { DIVISIONS, divisionName, divisionShort, isMemberRole, personLabel, plural } from '@/lib/format';
 import type { ActionResult, Division, Role } from '@/lib/types';
 import { AvatarEditor, Modal, Spinner, toast, useModalClose } from './client';
+import { Select } from './pickers';
 import { Avatar, DivisionBadge, Icon } from './views';
 
 type User = Directory['users'][number];
@@ -71,12 +72,10 @@ export function TeamsManager({ teams, users }: { teams: Team[]; users: User[] })
 
 function LeadSelect({ value, leads, onChange, disabled, teamId }: { value: string; leads: User[]; onChange: (v: string) => void; disabled?: boolean; teamId?: number }) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} aria-label="Team lead">
-      <option value="">No lead</option>
-      {leads.map((l) => (
-        <option key={l.id} value={l.id}>{l.name}{l.leads_team && l.leads_team_id !== teamId ? ` (leads ${l.leads_team})` : ''}</option>
-      ))}
-    </select>
+    <Select label="Team lead" value={value} onChange={onChange} disabled={disabled}
+      options={[{ value: '', label: 'No lead', icon: 'user' }, ...leads.map((l) => ({
+        value: l.id, label: l.name, hint: l.leads_team && l.leads_team_id !== teamId ? `leads ${l.leads_team}` : undefined, avatar: { name: l.name, src: l.avatar_url },
+      }))]} />
   );
 }
 
@@ -149,11 +148,10 @@ function TeamCard({ team, leads, employees, teamName }: { team: Team; leads: Use
         </ul>
       ) : <p className="empty sm">No members yet.</p>}
 
-      <select value="" disabled={pending || !others.length} aria-label={`Add a member to ${team.name}`}
-        onChange={(e) => e.target.value && run(() => updatePerson(e.target.value, { teamId: team.id }))}>
-        <option value="">{others.length ? `+ Add a ${divisionShort(team.division)} employee or intern…` : `No other ${divisionShort(team.division)} employees or interns`}</option>
-        {others.map((e) => <option key={e.id} value={e.id}>{e.name}{e.team_id ? ` (in ${teamName.get(e.team_id)})` : ''}</option>)}
-      </select>
+      <Select label={`Add a member to ${team.name}`} value="" disabled={pending || !others.length}
+        placeholder={others.length ? `+ Add a ${divisionShort(team.division)} employee or intern…` : `No other ${divisionShort(team.division)} employees or interns`}
+        options={others.map((e) => ({ value: e.id, label: e.name, hint: e.team_id ? `in ${teamName.get(e.team_id)}` : undefined, avatar: { name: e.name, src: e.avatar_url } }))}
+        onChange={(id) => run(() => updatePerson(id, { teamId: team.id }))} />
     </section>
   );
 }
@@ -229,20 +227,18 @@ function PersonRow({ u, teams, onEdit }: { u: User; teams: Team[]; onEdit: () =>
       <td><span className="person-cell"><Avatar name={u.name} size={34} src={u.avatar_url} /><span><b>{u.name}</b><span className="muted">@{u.username}</span></span></span></td>
       <td>{u.division ? <DivisionBadge d={u.division} /> : <span className="muted">Both</span>}</td>
       <td>
-        <select value={positionOf(u)} disabled={pending || !u.active} aria-label={`Position of ${u.name}`}
-          onChange={(e) => {
-            const [r, d] = e.target.value.split(':') as [Role, Division | undefined];
+        <Select label={`Position of ${u.name}`} value={positionOf(u)} disabled={pending || !u.active} minWidth={190}
+          options={POSITIONS.map((p) => ({ value: p, label: positionLabel(p) }))}
+          onChange={(v) => {
+            const [r, d] = v.split(':') as [Role, Division | undefined];
             run(() => updatePerson(u.id, d ? { role: r, division: d } : { role: r }));
-          }}>
-          {POSITIONS.map((p) => <option key={p} value={p}>{positionLabel(p)}</option>)}
-        </select>
+          }} />
       </td>
       <td>
         {isMemberRole(u.role) ? (
-          <select value={u.team_id ?? ''} disabled={pending || !u.active} aria-label={`Team of ${u.name}`} onChange={(e) => run(() => updatePerson(u.id, { teamId: e.target.value ? Number(e.target.value) : null }))}>
-            <option value="">{sameDivision.length ? 'No team' : `No ${divisionShort(u.division!)} teams yet`}</option>
-            {sameDivision.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
+          <Select label={`Team of ${u.name}`} value={String(u.team_id ?? '')} disabled={pending || !u.active} minWidth={190}
+            options={[{ value: '', label: sameDivision.length ? 'No team' : `No ${divisionShort(u.division!)} teams yet` }, ...sameDivision.map((t) => ({ value: String(t.id), label: t.name }))]}
+            onChange={(v) => run(() => updatePerson(u.id, { teamId: v ? Number(v) : null }))} />
         ) : u.role === 'lead' ? <span className="muted">{u.leads_team ? `Leads ${u.leads_team}` : 'Leads no team yet'}</span>
           : <span className="muted">Sees everyone</span>}
       </td>
@@ -299,10 +295,8 @@ function AddPerson({ teams, onClose }: { teams: Team[]; onClose: () => void }) {
         {needsDivision && <DivisionPicker value={division} onChange={(d) => { setDivision(d); set('teamId', ''); }} label={f.role === 'lead' ? 'Which division do they lead in?' : 'Which division are they in?'} />}
         {isMemberRole(f.role) && division && (
           <label className="field"><span>{divisionShort(division)} team</span>
-            <select value={f.teamId} onChange={(e) => set('teamId', e.target.value)}>
-              <option value="">{divTeams.length ? 'No team yet' : `No ${divisionShort(division)} teams yet — assign later`}</option>
-              {divTeams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
+            <Select label={`${divisionShort(division)} team`} value={f.teamId} onChange={(v) => set('teamId', v)}
+              options={[{ value: '', label: divTeams.length ? 'No team yet' : `No ${divisionShort(division)} teams yet — assign later` }, ...divTeams.map((t) => ({ value: String(t.id), label: t.name }))]} />
           </label>
         )}
         <PasswordField value={f.password} onChange={(v) => set('password', v)} />

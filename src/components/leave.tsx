@@ -1,12 +1,15 @@
 // The Leave page: asking for leave, WFH and punch fixes, approving them, the month calendar and company holidays.
 import type { LeaveDesk } from '@/lib/data';
-import { LEAVE_ICON as KIND_ICON, addDays, dur, fmtDateShort, fmtStamp, fmtTime, firstName, isWorkerRole, leaveDays, leaveLabel, leaveShort, monthYear, plural, statusLabel, workedMs } from '@/lib/format';
+import {
+  BACKDATE, LEAVE_ICON as KIND_ICON, addDays, addedByHand, dayRuns, dur, fmtDateShort, fmtSpan, fmtStamp, fmtTime, firstName, isWorkerRole, leaveDays, leaveLabel, leaveOn, leaveShort,
+  monthYear, plural, statusLabel, workedMs,
+} from '@/lib/format';
 import type { LeaveKind, Profile, RequestStatus } from '@/lib/types';
-import { CancelRequest, Decide, FixForm, HolidayList, HolidayManager, LeaveForm, type OpenDay } from './leave-ui';
+import { CancelRequest, Decide, FixForm, HolidayList, HolidayManager, LeaveForm, WfhForPeople, type OpenDay } from './leave-ui';
 import { NavLink } from './nav-link';
 import { Avatar, Icon, PageHead, withQuery } from './views';
 
-const span = (a: string, b: string) => (a === b ? fmtDateShort(a) : `${fmtDateShort(a)} – ${fmtDateShort(b)}`);
+const span = fmtSpan;
 const dayCount = (r: { kind: LeaveKind; starts_on: string; ends_on: string }) => { const n = leaveDays(r); return n === 0.5 ? 'half a day' : plural(n, 'day'); };
 const STATUS_CHIP: Record<RequestStatus, string> = { pending: 'chip live', approved: 'chip accent', rejected: 'chip', cancelled: 'chip off' };
 const USED_LABEL: Record<LeaveKind, string> = { casual: 'casual', sick: 'sick', half: 'half days', wfh: 'WFH' };
@@ -25,6 +28,7 @@ export function LeaveView({ desk, me, today, tz, month, fix, approver }: { desk:
     .map((a) => ({ date: a.date, start: a.in_2 ?? a.punch_in, second: !!a.in_2 })).reverse();
   const closed = desk.recent.filter((a) => a.punch_out).map((a) => a.date);
   const upcoming = desk.holidays.filter((h) => h.day >= today);
+  const nextHoliday = upcoming.find((h) => h.kind === 'holiday'), wfhToday = upcoming[0]?.day === today && upcoming[0].kind === 'wfh';
 
   const used = (k: LeaveKind) => desk.used.filter((r) => r.kind === k).reduce((s, r) => s + leaveDays(r), 0);
   const requests = [
@@ -82,7 +86,8 @@ export function LeaveView({ desk, me, today, tz, month, fix, approver }: { desk:
       <PageHead title="Leave & time off" sub={boss ? 'Approvals, holidays and who’s away' : 'Leave, work from home and punch fixes'}
         right={<span className="head-chips">
           {waiting > 0 && <a className="chip accent" href="#approvals">{plural(waiting, 'request')} waiting</a>}
-          {upcoming[0] && <span className="chip"><Icon name="calendar" size={14} />&nbsp;{upcoming[0].day === today ? 'Holiday today' : `Next holiday ${fmtDateShort(upcoming[0].day)}`}</span>}
+          {wfhToday && <span className="chip"><Icon name="home" size={14} />&nbsp;Everyone WFH today</span>}
+          {nextHoliday && <span className="chip"><Icon name="calendar" size={14} />&nbsp;{nextHoliday.day === today ? 'Holiday today' : `Next holiday ${fmtDateShort(nextHoliday.day)}`}</span>}
         </span>} />
 
       {waiting > 0 && approvals}
@@ -117,14 +122,15 @@ export function LeaveView({ desk, me, today, tz, month, fix, approver }: { desk:
               <ul className="my-reqs">
                 {requests.map(({ key, what, r, fix: c }) => {
                   const x = (r ?? c)!;
-                  const canCancel = x.status === 'pending' || (!!r && r.status === 'approved' && r.starts_on > today);
+                  const byHand = !!r && addedByHand(r); // work from home the CEO or the super admin set: theirs to change
+                  const canCancel = !byHand && (x.status === 'pending' || (!!r && r.status === 'approved' && r.starts_on > today));
                   return (
                     <li key={key} className={x.status}>
                       <span className="circle xs dark"><Icon name={r ? KIND_ICON[r.kind] : 'fix'} size={14} /></span>
                       <span className="req-main">
                         <b>{r ? `${leaveLabel(r.kind)} · ${span(r.starts_on, r.ends_on)}` : `Punch fix · ${fmtDateShort(c!.date)}`}</b>
                         <span>{r ? dayCount(r) : c!.want_in ? `${fmtTime(c!.want_in, tz)} – ${fmtTime(c!.want_out, tz)}` : `Out at ${fmtTime(c!.want_out, tz)}`}
-                          {x.decided_by_name && x.status !== 'pending' && x.status !== 'cancelled' ? ` · ${x.status === 'approved' ? 'approved' : 'declined'} by ${firstName(x.decided_by_name)}` : ''}</span>
+                          {x.decided_by_name && x.status !== 'pending' && x.status !== 'cancelled' ? ` · ${byHand ? 'set for you' : x.status === 'approved' ? 'approved' : 'declined'} by ${firstName(x.decided_by_name)}` : ''}</span>
                         {x.decision_note && <span className="req-reason">“{x.decision_note}”</span>}
                       </span>
                       <span className={STATUS_CHIP[x.status]}>{x.status === 'pending' ? 'Waiting' : statusLabel(x.status)}</span>
@@ -137,10 +143,17 @@ export function LeaveView({ desk, me, today, tz, month, fix, approver }: { desk:
           </section>
         )}
         {!waiting && !worker && approvals}
-        <section className="card">
-          <div className="card-head"><h2>Holidays</h2><span className="muted">{boss ? 'Nobody is marked absent on these' : 'Company-wide'}</span></div>
-          {boss ? <HolidayManager holidays={upcoming} today={today} /> : <HolidayList holidays={upcoming.slice(0, 8)} />}
+        <section className="card" id="days">
+          <div className="card-head"><h2>Holidays &amp; WFH days</h2><span className="muted">Company-wide</span></div>
+          {boss ? <HolidayManager holidays={upcoming} earlier={desk.holidays.filter((h) => h.day < today && h.day >= addDays(today, -BACKDATE))} today={today} />
+            : <HolidayList holidays={upcoming} today={today} max={8} />}
         </section>
+        {boss && (
+          <section className="card" id="wfh">
+            <div className="card-head"><h2>Work from home</h2><span className="muted">For chosen people</span></div>
+            <WfhForPeople people={desk.people} teams={desk.teams} setWfh={desk.setWfh} today={today} />
+          </section>
+        )}
       </div>
       {!waiting && worker && approvals}
     </>
@@ -161,6 +174,8 @@ function Calendar({ desk, month, today, me }: { desk: LeaveDesk; month: string; 
     !boss && e.user_id !== me.id && !(desk.team && e.teamId === desk.team.id && e.role !== 'lead');
   const away = desk.month;
   const count = (wfh: boolean) => new Set(away.filter((e) => (e.kind === 'wfh') === wfh).map((e) => e.user_id)).size;
+  // the month's company days, a run of days as one line, for the phone list (its cells are too small for names)
+  const runs = dayRuns(desk.holidays.filter((h) => h.day.slice(0, 7) === month));
   return (
     <>
       <div className="card-head cal-head">
@@ -175,14 +190,15 @@ function Calendar({ desk, month, today, me }: { desk: LeaveDesk; month: string; 
       <div className="cal">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <span key={d} className="cal-dow" aria-hidden="true">{d}</span>)}
         {cells.map((d, i) => {
-          const hol = desk.holidays.find((h) => h.day === d);
-          const here = away.filter((e) => e.starts_on <= d && e.ends_on >= d);
-          const cls = ['cal-day', d.slice(0, 7) !== month && 'out', d === today && 'today', i % 7 > 4 && 'weekend', hol && 'holiday', d < today && 'past'].filter(Boolean).join(' ');
-          const label = [fmtDateShort(d), hol?.name, ...here.map((e) => `${e.name}: ${leaveShort(e.kind, hide(e))}`)].filter(Boolean).join(' · ');
+          const day = desk.holidays.find((h) => h.day === d), wfh = day?.kind === 'wfh';
+          // one line per person: leave inside a stretch of work from home shows as the leave (leaveOn)
+          const here = away.filter((e) => e.starts_on <= d && e.ends_on >= d && leaveOn(away, e.user_id, d) === e.kind);
+          const cls = ['cal-day', d.slice(0, 7) !== month && 'out', d === today && 'today', i % 7 > 4 && 'weekend', day && (wfh ? 'wfh-day' : 'holiday'), d < today && 'past'].filter(Boolean).join(' ');
+          const label = [fmtDateShort(d), day && (wfh ? `Everyone works from home: ${day.name}` : day.name), ...here.map((e) => `${e.name}: ${leaveShort(e.kind, hide(e))}`)].filter(Boolean).join(' · ');
           return (
             <div key={d} className={cls} title={label}>
               <span className="cal-num" aria-label={label}>{Number(d.slice(8))}</span>
-              {hol && <span className="cal-hol" aria-hidden="true">{hol.name}</span>}
+              {day && <span className="cal-hol" aria-hidden="true">{wfh ? `WFH · ${day.name}` : day.name}</span>}
               {here.length > 0 && (
                 <span className="cal-people" aria-hidden="true">
                   {here.slice(0, 3).map((e) => (
@@ -197,8 +213,13 @@ function Calendar({ desk, month, today, me }: { desk: LeaveDesk; month: string; 
           );
         })}
       </div>
-      {away.length > 0 && (
+      {(away.length > 0 || runs.length > 0) && (
         <ul className="cal-list">
+          {runs.map((r) => (
+            <li key={r.days[0]} className={`day kind-${r.kind === 'wfh' ? 'wfh' : 'hol'}`}>
+              <i aria-hidden="true" /><b>{r.name}</b><span>{r.kind === 'wfh' ? 'Everyone works from home' : 'Holiday'} · {span(r.days[0], r.days.at(-1)!)}</span>
+            </li>
+          ))}
           {away.map((e) => (
             <li key={e.user_id + e.starts_on} className={`kind-${e.kind === 'sick' || e.kind === 'casual' ? 'leave' : e.kind}`}>
               <i aria-hidden="true" /><b>{e.name}</b><span>{leaveShort(e.kind, hide(e))} · {span(e.starts_on, e.ends_on)}</span>
@@ -208,6 +229,7 @@ function Calendar({ desk, month, today, me }: { desk: LeaveDesk; month: string; 
       )}
       <div className="cal-legend" aria-hidden="true">
         <span className="kind-leave"><i />Leave</span><span className="kind-half"><i />Half day</span><span className="kind-wfh"><i />Work from home</span><span className="kind-hol"><i />Holiday</span>
+        {runs.some((r) => r.kind === 'wfh') && <span className="kind-wfh cal-bar"><i />Everyone WFH</span>}
       </div>
     </>
   );

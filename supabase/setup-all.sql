@@ -456,9 +456,19 @@ alter table public.holidays enable row level security;
 alter table public.leave_requests enable row level security;
 alter table public.corrections enable row level security;
 
+-- ======== migrations/20261212000000_company_wfh_days.sql ========
+-- Company work-from-home days. A company day is now a holiday (nobody is absent) or a WFH day (everyone counts as working
+-- from home and punches in as usual; their own approved leave still wins). Days already set keep their meaning: holidays.
+-- Until this runs the app reads every company day as a holiday and asks for this file when someone adds a WFH day.
+alter table public.holidays add column if not exists kind text not null default 'holiday' check (kind in ('holiday', 'wfh'));
+
+-- Supabase reloads the API's schema cache on its own after a change like this; this makes sure of it elsewhere.
+notify pgrst, 'reload schema';
+
 -- ======== check ========
--- The result should show: 12 tables, punch + company_clock functions, and the avatars bucket.
+-- The result should show: 12 tables, the holidays kind column, punch + company_clock functions, and the avatars bucket.
 select
   (select count(*) from pg_tables where schemaname = 'public' and tablename in ('profiles','teams','attendance','tasks','messages','projects','lead_projects','sprints','sprint_targets','holidays','leave_requests','corrections')) as tables_of_12,
+  (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'holidays' and column_name = 'kind') as holiday_kind_of_1,
   (select count(*) from pg_proc where proname in ('punch','company_clock')) as functions_of_2,
   (select count(*) from storage.buckets where id = 'avatars') as avatar_bucket_of_1;

@@ -6,11 +6,11 @@ import { adminClient, passwordCheckClient, userClient } from '@/lib/supabase';
 import { getClock, getMe, homeFor } from '@/lib/session';
 import { leadTeam, profileById, teamById } from '@/lib/data';
 import {
-  MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, addDays, divisionShort, firstName, fmtDateShort, fmtTime, inr, isDate, isDivision, isLeaveKind,
-  isMemberRole, isTime, isWorkerRole, kindLabel, leaveLabel, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
+  BACKDATE, MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, addDays, addedByHand, daysBetween, divisionShort, firstName, fmtDateShort, fmtSpan, fmtTime, inr, isDate,
+  isDivision, isLeaveKind, isMemberRole, isTime, isWorkerRole, kindLabel, leaveLabel, plural, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
 } from '@/lib/format';
 import { usernameToEmail } from '@/lib/env';
-import type { ActionResult, Division, LeaveKind, Milestone, Profile, Project, ProjectKind, RequestStatus, Role, SprintStatus, TraineeKpi } from '@/lib/types';
+import type { ActionResult, DayKind, Division, LeaveKind, Milestone, Profile, Project, ProjectKind, RequestStatus, Role, SprintStatus, TraineeKpi } from '@/lib/types';
 
 const ok = (message?: string): ActionResult => ({ ok: true, message });
 const fail = (error: string): ActionResult => ({ ok: false, error });
@@ -724,7 +724,7 @@ export async function reviewSprint(id: number, decision: 'approve' | 'return', a
 // request. Times are never edited directly: an approved correction is the only way a punch changes after the fact, and it
 // stamps corrected_at on the day and writes the audit log, so tamper-proofing holds.
 const leaveText = (e: DbErr) => (e.code === 'PGRST205' || e.code === '42P01' ? 'Leave is not set up yet. Run the latest database migration.' : e.message);
-const span = (a: string, b: string) => (a === b ? fmtDateShort(a) : `${fmtDateShort(a)} – ${fmtDateShort(b)}`);
+const span = fmtSpan;
 /** May `actor` approve or decline a request from `owner`? */
 async function canDecide(actor: Profile, owner: Profile | null) {
   if (!owner || owner.id === actor.id) return false;
@@ -743,10 +743,13 @@ export async function requestLeave(input: { kind: LeaveKind; from: string; to: s
   if (from < addDays(today, -30) || to > addDays(today, 180)) return fail('Leave can be asked for up to 30 days back and 6 months ahead.');
   if (Date.parse(to) - Date.parse(from) > 30 * 864e5) return fail('One request covers at most 31 days. Split a longer leave in two.');
   if (reason.length > 500) return fail('Keep the reason under 500 characters.');
-  const { data: clash, error: e } = await db().from('leave_requests').select('starts_on, ends_on, kind').eq('user_id', m.id)
-    .in('status', ['pending', 'approved']).lte('starts_on', to).gte('ends_on', from).limit(1);
+  const overlap = db().from('leave_requests').select('starts_on, ends_on, kind, created_at, decided_at').eq('user_id', m.id)
+    .in('status', ['pending', 'approved']).lte('starts_on', to).gte('ends_on', from);
+  // leave may fall inside a stretch of work from home and wins on its days (leaveOn); only two of a kind can't overlap
+  const { data: clash, error: e } = await (kind === 'wfh' ? overlap.eq('kind', 'wfh') : overlap.neq('kind', 'wfh')).limit(1);
   if (e) return fail(leaveText(e));
-  if (clash?.length) return fail(`You already have ${leaveLabel(clash[0].kind).toLowerCase()} for ${span(clash[0].starts_on, clash[0].ends_on)}. Cancel it first to change it.`);
+  if (clash?.length) return fail(addedByHand(clash[0]) ? `You’re already set to work from home on ${span(clash[0].starts_on, clash[0].ends_on)}.`
+    : `You already have ${leaveLabel(clash[0].kind).toLowerCase()} for ${span(clash[0].starts_on, clash[0].ends_on)}. Cancel it first to change it.`);
   const { error } = await db().from('leave_requests').insert({ user_id: m.id, kind, starts_on: from, ends_on: to, reason: reason || null });
   if (error) return fail(leaveText(error));
   await audit(m, 'leave.request', `${leaveLabel(kind)} · ${span(from, to)}${reason ? ` · "${reason.slice(0, 80)}"` : ''}`);
@@ -759,9 +762,10 @@ export async function cancelLeave(id: number): Promise<ActionResult> {
   const m = await me('lead', 'employee', 'intern');
   if (!m) return fail('Please sign in again.');
   const { today } = await getClock();
-  const { data: r, error: e } = await db().from('leave_requests').select('id, kind, starts_on, ends_on, status').eq('id', Number(id)).eq('user_id', m.id).maybeSingle();
+  const { data: r, error: e } = await db().from('leave_requests').select('id, kind, starts_on, ends_on, status, created_at, decided_at').eq('id', Number(id)).eq('user_id', m.id).maybeSingle();
   if (e) return fail(leaveText(e));
   if (!r) return fail('Request not found.');
+  if (addedByHand(r)) return fail('This work from home was set for you. Ask the CEO or the super admin to change it.');
   if (r.status !== 'pending' && !(r.status === 'approved' && r.starts_on > today)) return fail('Only a waiting request, or approved leave that hasn’t started, can be cancelled.');
   const { data, error } = await db().from('leave_requests').update({ status: 'cancelled' }).eq('id', r.id).eq('status', r.status).select('id');
   if (error) return fail(leaveText(error));
@@ -795,28 +799,132 @@ export async function decideLeave(id: number, decision: 'approve' | 'reject', no
   return ok(`${status === 'approved' ? 'Approved' : 'Declined'} ${firstName(owner!.name)}’s ${leaveLabel(r.kind).toLowerCase()}`);
 }
 
-export async function addHoliday(day: string, name: string): Promise<ActionResult> {
+/** The CEO and the super admin set company days, one or a run of up to 31: holidays (nobody is absent) or work-from-home days
+ *  (everyone without leave of their own works from home), from BACKDATE days back, since a sudden closure is often marked once it
+ *  has happened. All or nothing: a day that is already set stops the whole run. */
+export async function addCompanyDays(input: { kind: DayKind; from: string; to: string; name: string }): Promise<ActionResult> {
   const m = await me('admin', 'superadmin');
-  if (!m) return fail('Only the CEO or the super admin can set holidays.');
-  const text = str(name);
-  if (!isDate(day)) return fail('Pick a date.');
-  if (!text || text.length > 80) return fail('Name the holiday (up to 80 characters).');
-  const { error } = await db().from('holidays').insert({ day, name: text, created_by: m.id });
-  if (error) return fail(error.code === '23505' ? `${fmtDateShort(day)} is already a holiday.` : leaveText(error));
-  await audit(m, 'holiday.add', `${text} · ${fmtDateShort(day)} ${day.slice(0, 4)}`);
+  if (!m) return fail('Only the CEO or the super admin can set holidays and WFH days.');
+  const { today } = await getClock();
+  const kind = input?.kind, from = input?.from, to = input?.to, text = str(input?.name);
+  if (kind !== 'holiday' && kind !== 'wfh') return fail('Pick holiday or work from home.');
+  if (!isDate(from) || !isDate(to) || to < from) return fail('Pick a start date and an end date on or after it.');
+  if (from < addDays(today, -BACKDATE) || to > addDays(today, 730)) return fail(`Pick dates from ${BACKDATE} days back up to two years ahead.`);
+  if (daysBetween(from, to) > 31) return fail('Add at most 31 days at a time.');
+  if (!text || text.length > 80) return fail(`Name the ${kind === 'wfh' ? 'WFH day' : 'holiday'} (up to 80 characters).`);
+  const { data: taken, error: e } = await db().from('holidays').select('*').gte('day', from).lte('day', to).order('day');
+  if (e) return fail(leaveText(e));
+  if (taken?.length) {
+    const what = (h: { kind?: string }) => (h.kind === 'wfh' ? 'a WFH day' : 'a holiday');
+    return fail(taken.length === 1 ? `${fmtDateShort(taken[0].day)} is already ${what(taken[0])} (${taken[0].name}). Remove it first, or pick other dates.`
+      : `${taken.length} of these days are already set: ${taken.slice(0, 3).map((h) => `${fmtDateShort(h.day)} (${h.name})`).join(', ')}${taken.length > 3 ? ', …' : ''}. Remove them first, or pick other dates.`);
+  }
+  const days = Array.from({ length: daysBetween(from, to) }, (_, i) => addDays(from, i));
+  // a holiday leaves kind to the column default, so holidays still save before the WFH-days migration has run
+  const { error } = await db().from('holidays').insert(days.map((day) => ({ day, name: text, created_by: m.id, ...(kind === 'wfh' ? { kind } : {}) })));
+  if (error) return fail(error.code === 'PGRST204' || error.code === '42703'
+    ? 'Work-from-home days need a one-time database update: run supabase/migrations/20261212000000_company_wfh_days.sql in the Supabase SQL editor, then try again.'
+    : error.code === '23505' ? 'Some of these days were set a moment ago. Reload the page and try again.' : leaveText(error));
+  await audit(m, kind === 'wfh' ? 'wfhday.add' : 'holiday.add', `${text} · ${span(from, to)} ${to.slice(0, 4)}`);
   refresh();
-  return ok(`${text} added`);
+  return ok(`${text} added${days.length > 1 ? ` · ${days.length} days` : ''}`);
 }
 
-export async function removeHoliday(day: string): Promise<ActionResult> {
+/** Remove a run of company days the list shows as one (a holiday or a work-from-home stretch). */
+export async function removeCompanyDays(days: string[]): Promise<ActionResult> {
   const m = await me('admin', 'superadmin');
-  if (!m) return fail('Only the CEO or the super admin can set holidays.');
-  const { data, error } = await db().from('holidays').delete().eq('day', String(day)).select('name');
+  if (!m) return fail('Only the CEO or the super admin can set holidays and WFH days.');
+  if (!Array.isArray(days) || !days.length || days.length > 62 || !days.every(isDate)) return fail('Pick the days to remove.');
+  const { data, error } = await db().from('holidays').delete().in('day', days).select('*');
   if (error) return fail(leaveText(error));
-  if (!data?.length) return fail('Holiday not found.');
-  await audit(m, 'holiday.remove', `${data[0].name} · ${fmtDateShort(String(day))} ${String(day).slice(0, 4)}`);
+  if (!data?.length) return fail('Already removed. Reload the page.');
+  const gone = data.map((h) => h.day as string).sort();
+  await audit(m, data[0].kind === 'wfh' ? 'wfhday.remove' : 'holiday.remove', `${data[0].name} · ${span(gone[0], gone.at(-1)!)} ${gone[0].slice(0, 4)}`);
   refresh();
-  return ok('Holiday removed');
+  return ok(`${data[0].name} removed`);
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The CEO and the super admin set work from home for chosen people, from BACKDATE days back. It is saved approved, decided the
+ *  moment it is made (addedByHand), and each person gets a message. Leave of their own still wins on its days; work from home
+ *  can't overlap. */
+export async function addWfh(input: { userIds: string[]; from: string; to: string; note: string }): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can set work from home for others.');
+  const { today } = await getClock();
+  const ids = [...new Set(Array.isArray(input?.userIds) ? input.userIds : [])];
+  const from = input?.from, to = input?.to, note = str(input?.note);
+  if (!ids.length) return fail('Pick at least one person.');
+  if (ids.length > 500 || !ids.every((id) => typeof id === 'string' && UUID.test(id))) return fail('Pick people from the list.');
+  if (!isDate(from) || !isDate(to) || to < from) return fail('Pick a start date and an end date on or after it.');
+  if (from < addDays(today, -BACKDATE) || to > addDays(today, 180)) return fail(`Pick dates from ${BACKDATE} days back up to 6 months ahead.`);
+  if (daysBetween(from, to) > 31) return fail('Set at most 31 days at a time. Split a longer stretch in two.');
+  if (note.length > 500) return fail('Keep the note under 500 characters.');
+  const { data: people, error: pe } = await db().from('profiles').select('id, name, role, active').in('id', ids);
+  if (pe) return fail(pe.message);
+  if (people?.length !== ids.length || !people.every((p) => p.active && isWorkerRole(p.role))) return fail('Someone picked no longer punches in. Reload the page and pick again.');
+  const { data: clash, error: ce } = await db().from('leave_requests').select('user_id, starts_on, ends_on, status').in('user_id', ids).eq('kind', 'wfh')
+    .in('status', ['pending', 'approved']).lte('starts_on', to).gte('ends_on', from).order('starts_on');
+  if (ce) return fail(leaveText(ce));
+  if (clash?.length) {
+    const nameOf = new Map(people.map((p) => [p.id as string, firstName(p.name)]));
+    const who = [...new Map(clash.map((c) => [c.user_id as string, c])).values()];
+    const c = who[0], n = nameOf.get(c.user_id);
+    return fail(who.length === 1
+      ? `${n} ${c.status === 'pending' ? 'has asked for' : 'already has'} work from home on ${span(c.starts_on, c.ends_on)}. ${c.status === 'pending' ? `Approve that instead, or take ${n} out` : `Take ${n} out`}, or change the dates.`
+      : `${who.length} of them already have work from home on some of these days: ${who.slice(0, 4).map((x) => nameOf.get(x.user_id)).join(', ')}${who.length > 4 ? ', …' : ''}. Take them out, or change the dates.`);
+  }
+  const now = new Date().toISOString();
+  const { error } = await db().from('leave_requests').insert(ids.map((id) => ({
+    user_id: id, kind: 'wfh', starts_on: from, ends_on: to, status: 'approved', decided_by: m.id, decided_at: now, created_at: now, decision_note: note || null,
+  })));
+  if (error) return fail(leaveText(error));
+  const names = people.map((p) => p.name as string).sort();
+  const over = to < today; // every day of it has passed: it records what happened, with nothing left to punch in for
+  await audit(m, 'wfh.set', `${names.length > 6 ? `${names.slice(0, 6).join(', ')} and ${names.length - 6} more` : names.join(', ')} · ${span(from, to)}${note ? ` · "${note.slice(0, 80)}"` : ''}`);
+  await db().from('messages').insert(ids.map((id) => ({
+    to_id: id, from_id: m.id, kind: 'note',
+    body: `${firstName(m.name)} ${over ? 'marked you as working from home on' : 'set you to work from home on'} ${span(from, to)}.${over ? '' : ' Punch in as usual when you start.'}${note ? ` “${note}”` : ''}`.slice(0, 1000),
+  })));
+  refresh();
+  return ok(`Work from home ${over ? 'marked' : 'set'} for ${people.length === 1 ? firstName(people[0].name) : plural(people.length, 'person')} · ${span(from, to)}`);
+}
+
+/** Take back work from home set by hand, for one person or everyone in one entry. What hasn't started is cancelled; what has
+ *  started ends yesterday, so the days already worked from home stay that way; what is over (marked after the fact, at most
+ *  BACKDATE days back, often by mistake) is removed whole. Each person gets a message. */
+export async function removeWfh(ids: number[]): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can change work from home set for others.');
+  const { today } = await getClock();
+  const want = [...new Set(Array.isArray(ids) ? ids.map(Number) : [])];
+  if (!want.length || want.length > 500 || !want.every(Number.isSafeInteger)) return fail('Pick whose work from home to cancel.');
+  const { data: rows, error: e } = await db().from('leave_requests').select('id, user_id, kind, starts_on, ends_on, status, created_at, decided_at').in('id', want);
+  if (e) return fail(leaveText(e));
+  const live = (rows ?? []).filter((r) => r.kind === 'wfh' && r.status === 'approved' && addedByHand(r) && r.ends_on >= addDays(today, -BACKDATE));
+  if (live.length !== want.length) return fail('This just changed. Reload the page and try again.');
+  const idsOf = (keep: (r: (typeof live)[number]) => boolean) => live.filter(keep).map((r) => r.id as number);
+  const later = idsOf((r) => r.starts_on >= today), started = idsOf((r) => r.starts_on < today && r.ends_on >= today), over = idsOf((r) => r.ends_on < today);
+  // each write only touches rows still approved (and, for those running, not ended), so a second click changes nothing
+  const [a, b] = await Promise.all([
+    later.length + over.length ? db().from('leave_requests').update({ status: 'cancelled' }).in('id', [...later, ...over]).eq('status', 'approved').select('id') : null,
+    started.length ? db().from('leave_requests').update({ ends_on: addDays(today, -1) }).in('id', started).eq('status', 'approved').gte('ends_on', today).select('id') : null,
+  ]);
+  const error = a?.error ?? b?.error;
+  if (error) return fail(leaveText(error));
+  if ((a?.data?.length ?? 0) + (b?.data?.length ?? 0) !== live.length) return fail('Some of this just changed. Reload the page to see where it stands.');
+  const { data: owners } = await db().from('profiles').select('id, name').in('id', live.map((r) => r.user_id));
+  const nameOf = new Map((owners ?? []).map((p) => [p.id as string, p.name as string]));
+  const left = (r: { starts_on: string; ends_on: string }) => span(r.starts_on < today ? today : r.starts_on, r.ends_on);
+  const names = live.map((r) => nameOf.get(r.user_id) ?? 'Someone').sort();
+  await audit(m, 'wfh.remove', `${names.length > 6 ? `${names.slice(0, 6).join(', ')} and ${names.length - 6} more` : names.join(', ')} · ${span(live[0].starts_on, live[0].ends_on)}`
+    + (started.length ? ` (ends ${fmtDateShort(addDays(today, -1))} for those already started)` : '') + (over.length ? ' (already over: removed)' : ''));
+  await db().from('messages').insert(live.map((r) => ({
+    to_id: r.user_id, from_id: m.id, kind: 'note',
+    body: r.ends_on < today ? `${firstName(m.name)} removed the work from home marked for you on ${span(r.starts_on, r.ends_on)}.` : `${firstName(m.name)} cancelled your work from home for ${left(r)}.`,
+  })));
+  refresh();
+  return ok(`Work from home ${over.length === live.length ? 'removed' : 'cancelled'} for ${live.length === 1 ? firstName(names[0]) : plural(live.length, 'person')}`);
 }
 
 type AttRow = { id: number; date: string; punch_in: string; punch_out: string | null; punch_in_2: string | null; punch_out_2: string | null };
