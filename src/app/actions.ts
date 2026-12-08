@@ -1,7 +1,7 @@
 'use server';
 // Every exported function here is a public endpoint: each one re-checks who is calling and validates input.
 import { redirect } from 'next/navigation';
-import { refresh } from 'next/cache';
+import { revalidatePath } from 'next/cache';
 import { adminClient, passwordCheckClient, userClient } from '@/lib/supabase';
 import { getClock, getMe, homeFor } from '@/lib/session';
 import { leadTeam, profileById, teamById } from '@/lib/data';
@@ -15,6 +15,8 @@ import type { ActionResult, Division, LeaveKind, Milestone, Profile, Project, Pr
 const ok = (message?: string): ActionResult => ({ ok: true, message });
 const fail = (error: string): ActionResult => ({ ok: false, error });
 const db = () => adminClient();
+// Re-renders the page and drops every page the phone kept from earlier visits (next.config staleTimes), so no tab shows data from before this change.
+const refresh = () => revalidatePath('/', 'layout');
 const ASSIGNABLE: Role[] = ['admin', 'lead', 'employee', 'intern'];
 const USERNAME = /^[a-z0-9._-]{3,32}$/;
 

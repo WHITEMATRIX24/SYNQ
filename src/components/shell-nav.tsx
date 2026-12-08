@@ -7,7 +7,7 @@ import type { Role } from '@/lib/types';
 import { NavLink } from './nav-link';
 import { Icon } from './views';
 
-export type NavItem = { href: string; label: string; icon: string; short?: string };
+export type NavItem = { href: string; label: string; icon: string; short?: string; badge?: number };
 
 /** The tab a path belongs to: an exact or the longest prefix match; a person's page sits under whoever lists people. */
 export function activeTab(path: string, items: NavItem[], role: Role) {
@@ -25,7 +25,9 @@ export function SideNav({ items, role, children }: { items: NavItem[]; role: Rol
         <NavLink key={n.href} href={n.href} className={`side-link${active === n.href ? ' on' : ''}`} aria-current={active === n.href ? 'page' : undefined} title={n.label}>
           {/* one named pill: on navigation it glides from the old item to the new one */}
           {active === n.href && <ViewTransition name="side-pill" share="pill-morph" default="none"><span className="side-pill" aria-hidden="true" /></ViewTransition>}
-          <Icon name={n.icon} size={20} /><span className="side-label">{n.label}</span><span className="side-short" aria-hidden="true">{n.short ?? n.label}</span>
+          <Icon name={n.icon} size={20} />
+          {!!n.badge && <span className="nav-badge"><span aria-hidden="true">{n.badge > 9 ? '9+' : n.badge}</span><span className="sr-only">, {n.badge} waiting for you</span></span>}
+          <span className="side-label">{n.label}</span><span className="side-short" aria-hidden="true">{n.short ?? n.label}</span>
         </NavLink>
       ))}
       {children}

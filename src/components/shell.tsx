@@ -2,10 +2,10 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { getClock, homeFor } from '@/lib/session';
-import { currentAttendance, openMessages } from '@/lib/data';
+import { currentAttendance, openMessages, pendingFor } from '@/lib/data';
 import { isWorkerRole, personLabel } from '@/lib/format';
 import type { Profile, Role } from '@/lib/types';
-import { Arrival, RememberHome, LiveClock, Notifier, PunchButton, Settings, ThemeToggle } from './client';
+import { Arrival, RefreshOnReturn, RememberHome, LiveClock, Notifier, PunchButton, Settings, ThemeToggle } from './client';
 import { Avatar, Backdrop, Icon } from './views';
 import { PageSwap, SideNav, type NavItem } from './shell-nav';
 import { PoweredBy, SynqMark } from './brand';
@@ -48,9 +48,15 @@ export const NAV: Record<Role, NavItem[]> = {
 
 /** The app frame, rendered once by the (app) layout: it stays on screen while pages change inside it. */
 export async function Shell({ me, children }: { me: Profile; children: ReactNode }) {
-  const { today, tz } = await getClock();
   const punches = isWorkerRole(me.role);
-  const [att, inbox] = punches ? await Promise.all([currentAttendance(me.id, today), openMessages(me.id)]) : [null, []];
+  const clock = getClock();
+  const [{ today, tz }, att, inbox, pending] = await Promise.all([
+    clock,
+    punches ? clock.then((c) => currentAttendance(me.id, c.today)) : null,
+    punches ? openMessages(me.id) : [],
+    pendingFor(me).catch(() => 0), // leave and punch fixes waiting on this person: a count on the Leave tab, never worth breaking the frame
+  ]);
+  const nav = NAV[me.role].map((n) => (n.href === '/leave' && pending ? { ...n, badge: pending } : n));
   // a team lead can punch in a second time the same day, to finish work later
   const again = me.role === 'lead' && !!att?.punch_out && !att.in_2 && att.date === today;
   const punchState = !att || again ? 'out' : att.punch_out ? 'done' : 'in';
@@ -65,7 +71,7 @@ export async function Shell({ me, children }: { me: Profile; children: ReactNode
           <Link href={NAV[me.role][0].href} className="side-brand" aria-label="Synq home">
             <span className="logo"><SynqMark size={32} /></span><span className="side-word" aria-hidden="true">synq</span>
           </Link>
-          <SideNav items={NAV[me.role]} role={me.role}>
+          <SideNav items={nav} role={me.role}>
             <Settings userId={me.id} name={me.name} role={personLabel(me.role, me.division)} username={me.username} avatar={me.avatar_url} />
           </SideNav>
         </aside>
@@ -99,6 +105,7 @@ export async function Shell({ me, children }: { me: Profile; children: ReactNode
         </main>
       </div>
       <Arrival />
+      <RefreshOnReturn />
       <RememberHome to={homeFor(me.role)} />
     </>
   );

@@ -13,9 +13,8 @@ export default async function LeavePage({ searchParams }: PageProps<'/leave'>) {
   const sp = await searchParams;
   const month = typeof sp.m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(sp.m) ? sp.m : today.slice(0, 7);
   const fix = typeof sp.fix === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(sp.fix) ? sp.fix : null;
-  const desk = await leaveDesk(me, today, month);
+  const [desk, team] = await Promise.all([leaveDesk(me, today, month), me.role !== 'lead' && me.team_id ? teamById(me.team_id) : null]);
   if (!desk) return <LeaveSetup />;
-  const team = me.role !== 'lead' && me.team_id ? await teamById(me.team_id) : null;
   const lead = team?.lead_id ? await profileById(team.lead_id) : null;
   return <LeaveView desk={desk} me={me} today={today} tz={tz} month={month} fix={fix} approver={lead ? `${firstName(lead.name)}, your team lead,` : 'The CEO'} />;
 }

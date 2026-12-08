@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 // Every page is per-user, live data, so nothing here benefits from Cache Components.
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // A tab opened in the last 30 s comes back instantly from the phone's memory; any change made in the app clears it (refresh in actions.ts).
+  experimental: { staleTimes: { dynamic: 30 } },
   async headers() {
     return [{
       source: '/:path*',

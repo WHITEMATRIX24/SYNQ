@@ -89,7 +89,7 @@ Hosting is free too: any free Node host works. Note Vercel's free **Hobby** plan
 2. On **Vercel**: New Project → import the repo. Framework is detected as Next.js.
 3. Add the three environment variables (Production and Preview): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`.
 4. Deploy. Then in Supabase → Authentication → URL Configuration, set **Site URL** to your production domain.
-5. Pick the Vercel function region closest to your Supabase project's region (Project Settings → Functions → Region) — every page talks to the database, so this is the biggest speed win.
+5. Functions run in Tokyo (`hnd1`, set in `vercel.json`), next to the Supabase database (AWS ap-northeast-1): every page makes several database calls, so the server must sit beside the database, not beside the user. If you move the database to another region, change `regions` in `vercel.json` to match.
 6. Before rollout: make sure sign-ups are **off** in Supabase Auth, create the super admin, and test one account per role (super admin, CEO, lead, employee, intern).
 
 Any other Node host works too: set the same env vars, `npm run build`, `npm start`.

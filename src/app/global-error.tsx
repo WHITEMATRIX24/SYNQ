@@ -1,6 +1,6 @@
 'use client';
 // Last resort, when even the root layout fails: its own document, so no app styles or fonts; plain and
-// self-contained, in the device's light or dark colours.
+// self-contained, in the person's Synq theme (or the device's colours).
 import { useEffect } from 'react';
 
 const css = `
@@ -15,8 +15,11 @@ p { margin: 0; opacity: 0.7; line-height: 1.45; }
 
 export default function GlobalError({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   useEffect(() => { console.error(error); }, [error]);
+  // the person's own Synq theme when this device remembers it, else the device's colours
+  let scheme = 'light dark';
+  try { if (typeof window !== 'undefined') scheme = localStorage.getItem('synq-theme') === 'dark' ? 'dark' : 'light'; } catch {}
   return (
-    <html lang="en">
+    <html lang="en" style={{ colorScheme: scheme }} suppressHydrationWarning>
       <body>
         <title>Synq · Something went wrong</title>
         <style>{css}</style>

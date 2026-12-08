@@ -678,6 +678,23 @@ export function OpenApp() {
   return null;
 }
 
+/** Back in the app after half a minute away (another app, a locked phone): the page reloads its data in place, so
+ *  punches, approvals and messages are current without a pull-to-refresh (the home-screen app has none). */
+export function RefreshOnReturn() {
+  const router = useRouter();
+  useEffect(() => {
+    let left = 0;
+    const onChange = () => {
+      if (document.hidden) { left = Date.now(); return; }
+      if (left && Date.now() - left > 30000 && navigator.onLine) router.refresh();
+      left = 0;
+    };
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, [router]);
+  return null;
+}
+
 /** Remembers this person's home page on this device, for OpenApp. */
 export function RememberHome({ to }: { to: string }) {
   useEffect(() => { try { localStorage.setItem('synq-home', to); } catch {} }, [to]);

@@ -14,6 +14,7 @@ export const getMe = cache(async (): Promise<Profile | null> => {
   const { data } = await sb.auth.getClaims();
   const id = data?.claims?.sub;
   if (!id) return null;
+  getClock().catch(() => {}); // every signed-in page needs the clock next: fetch it alongside the profile
   const { data: p, error } = await adminClient()
     .from('profiles').select('id, username, name, role, division, team_id, active, avatar_url').eq('id', id).maybeSingle();
   if (error) throw new Error(`Could not load your profile: ${error.message}`);
@@ -29,8 +30,7 @@ export const getClock = cache(async (): Promise<Clock> => {
 
 /** Use at the top of every page: sends people who don't belong to the right place. */
 export async function requireRole(...roles: Role[]): Promise<Profile> {
-  getClock().catch(() => {}); // every app page asks for the clock next: start it now, alongside the sign-in check
-  const me = await getMe();
+  const me = await getMe(); // also starts the clock
   if (!me) redirect(roles.length === 1 && roles[0] === 'superadmin' ? '/admin' : '/login');
   if (!roles.includes(me.role)) redirect(homeFor(me.role));
   return me;

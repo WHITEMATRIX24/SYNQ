@@ -33,10 +33,11 @@ type TaskRow = Omit<Task, 'created_by_name' | 'rated_by_name' | 'ceo_reacted_by_
 const toTask = ({ creator, rater, reactor, ...t }: TaskRow): Task =>
   ({ ...t, created_by_name: creator?.name ?? null, rated_by_name: rater?.name ?? null, ceo_reacted_by_name: reactor?.name ?? null });
 
-export const profileById = (id: string) =>
-  one<Profile>(db().from('profiles').select('id, username, name, role, division, team_id, active, avatar_url').eq('id', id).maybeSingle());
-export const leadTeam = (leadId: string) => one<Team>(db().from('teams').select('id, name, division, lead_id').eq('lead_id', leadId).maybeSingle());
-export const teamById = (id: number) => one<Team>(db().from('teams').select('id, name, division, lead_id').eq('id', id).maybeSingle());
+// cache(): a page and the loaders it calls often ask for the same person or team; within one render they share one database call.
+export const profileById = cache((id: string) =>
+  one<Profile>(db().from('profiles').select('id, username, name, role, division, team_id, active, avatar_url').eq('id', id).maybeSingle()));
+export const leadTeam = cache((leadId: string) => one<Team>(db().from('teams').select('id, name, division, lead_id').eq('lead_id', leadId).maybeSingle()));
+export const teamById = cache((id: number) => one<Team>(db().from('teams').select('id, name, division, lead_id').eq('id', id).maybeSingle()));
 
 export async function tasksFor(userIds: string[], from: string, to: string): Promise<Task[]> {
   if (!userIds.length) return [];
@@ -101,10 +102,9 @@ export async function leadsToRate(today: string) {
     .map((task) => ({ task, who: name.get(task.user_id) ?? '' }));
 }
 
-export async function teamMembers(teamId: number) {
-  return all<Person>((a, b) => db().from('profiles').select('id, name, username, role, division, team_id, avatar_url')
-    .eq('team_id', teamId).in('role', ['employee', 'intern']).eq('active', true).order('name').range(a, b) as unknown as Res<Person>);
-}
+export const teamMembers = cache(async (teamId: number) =>
+  all<Person>((a, b) => db().from('profiles').select('id, name, username, role, division, team_id, avatar_url')
+    .eq('team_id', teamId).in('role', ['employee', 'intern']).eq('active', true).order('name').range(a, b) as unknown as Res<Person>));
 
 /** Everything the CEO / super admin dashboard shows for one day, optionally for one division only. */
 export async function companyOverview(date: string, division: Division | null = null) {
@@ -462,7 +462,7 @@ export const leaveDesk = (viewer: Profile, today: string, month: string) => read
 export type LeaveDesk = NonNullable<Awaited<ReturnType<typeof leaveDesk>>>;
 
 /** How many requests wait for this viewer: for the dashboards' attention lists. 0 before the migration. */
-export async function pendingFor(viewer: Profile) {
+export const pendingFor = cache(async (viewer: Profile) => {
   const boss = viewer.role === 'admin' || viewer.role === 'superadmin';
   const team = viewer.role === 'lead' ? await leadTeam(viewer.id) : null;
   if (!boss && !team) return 0;
@@ -478,4 +478,4 @@ export async function pendingFor(viewer: Profile) {
   };
   const [a, b] = await Promise.all([count('leave_requests'), count('corrections')]);
   return a + b;
-}
+});

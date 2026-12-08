@@ -1977,3 +1977,11 @@ html[data-splash='on'] .auth * { animation-play-state: paused; }
   .side-nav:has(> :nth-child(8)) { gap: 0; }
   .side-nav:has(> :nth-child(8)) .side-short { font-size: 9.5px; }
 }
+
+/* ---------- waiting approvals: a teal count on the Leave tab's icon (teal marks live things) ---------- */
+.nav-badge {
+  position: absolute; z-index: 2; top: 7px; left: 29px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  display: grid; place-items: center; background: var(--wm-teal); color: #04191a; box-shadow: 0 0 0 2px var(--bg);
+  font-size: 10.5px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+@media (max-width: 760px) { .nav-badge { top: 4px; left: calc(50% + 3px); } }
