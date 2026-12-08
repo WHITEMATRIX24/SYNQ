@@ -1,8 +1,8 @@
 // Presentational pieces with no client state: safe in server and client components alike.
 import Link from 'next/link';
-import { ViewTransition, type ReactNode } from 'react';
+import { Fragment, ViewTransition, type ReactNode } from 'react';
 import { NavLink } from './nav-link';
-import { aboutHours, addDays, divisionShort, firstName, fmtDateCaps, fmtDateLong, fmtDateShort, fmtTime, initials, kindLabel, minutesOfDay, personLabel, workedMs } from '@/lib/format';
+import { aboutHours, addDays, divisionShort, firstName, fmtDateCaps, fmtDateLong, fmtDateShort, fmtTime, initials, kindLabel, minutesOfDay, personLabel } from '@/lib/format';
 import type { Attendance, Division, ProjectKind, Role } from '@/lib/types';
 
 const PATHS: Record<string, ReactNode> = {
@@ -245,22 +245,29 @@ export function Segmented({ items, active, label = 'Filter' }: { items: { label:
 }
 
 export type TimelineRow = { id: string; name: string; attendance: Attendance | null; href?: string; avatar?: string | null };
-/** Gantt of the day: each pill runs from punch-in to punch-out (or now) and is always wide enough for the name it shows. */
+/** Gantt of the day: each pill runs from punch-in to punch-out (or now) and is always wide enough for the name it shows.
+ *  A team lead who punched in again gets a second pill at its real time, after a dashed break. */
 export function Timeline({ rows, tz, isToday }: { rows: TimelineRow[]; tz: string; isToday: boolean }) {
   // eslint-disable-next-line react-hooks/purity -- server component, rendered once per request
   const now = Date.now();
   const present = rows.filter((r) => r.attendance);
   const firsts = present.map((r) => firstName(r.name).toLowerCase());
-  const span = present.map((r, i) => {
-    const a = r.attendance!;
-    const start = minutesOfDay(a.punch_in, tz);
-    const open = !a.punch_out;
-    const stale = open && (!isToday || now - Date.parse(a.punch_in) > 16 * 36e5);
-    const endIso = a.punch_out ?? (stale ? null : new Date(now).toISOString());
+  /** One shift on the axis, in minutes of the day. A missing out is "now", or stale (forgotten) on a past day or after 16h. */
+  const shift = (inIso: string, outIso: string | null) => {
+    const start = minutesOfDay(inIso, tz);
+    const stale = !outIso && (!isToday || now - Date.parse(inIso) > 16 * 36e5);
+    const endIso = outIso ?? (stale ? null : new Date(now).toISOString());
     let end = endIso ? minutesOfDay(endIso, tz) : start + 30;
     if (end < start) end = 24 * 60; // crosses midnight
+    const ms = stale ? 0 : (endIso ? Date.parse(endIso) : now) - Date.parse(inIso);
+    return { start, end: Math.min(end, 24 * 60), open: !outIso && !stale, stale, ms, inIso, outIso };
+  };
+  const short = (ms: number) => { const m = Math.round(ms / 60000), h = Math.floor(m / 60); return h ? `${h}h${m % 60 ? ` ${m % 60}m` : ''}` : `${m}m`; };
+  const span = present.map((r, i) => {
+    const a = r.attendance!;
+    const shifts = a.in_2 && a.out_1 ? [shift(a.punch_in, a.out_1), shift(a.in_2, a.punch_out)] : [shift(a.punch_in, a.punch_out)];
     const shared = firsts.indexOf(firsts[i]) !== firsts.lastIndexOf(firsts[i]); // two Haris in that day: both show in full
-    return { r, who: shared ? r.name : firstName(r.name), start, end: Math.min(end, 24 * 60), open: open && !stale, stale, ms: workedMs(a, now) };
+    return { r, who: shared ? r.name : firstName(r.name), shifts, start: shifts[0].start, end: shifts.at(-1)!.end };
   });
   const from = Math.min(9 * 60, ...span.map((s) => Math.floor(s.start / 60) * 60));
   const to = Math.max(19 * 60, ...span.map((s) => Math.ceil(s.end / 60) * 60));
@@ -284,25 +291,42 @@ export function Timeline({ rows, tz, isToday }: { rows: TimelineRow[]; tz: strin
           <div className="tl-rows">
             {hours.map((h) => <i key={h} className={minor(h) ? 'tl-grid minor' : 'tl-grid'} style={{ left: `${pos(h * 60)}%` }} aria-hidden="true" />)}
             {nowM != null && nowM >= from && nowM <= to && <i className="tl-now" style={{ left: `${pos(nowM)}%` }} aria-hidden="true" />}
-            {span.map(({ r, who, start, end, open, stale, ms }, idx) => {
-              const body = (
-                <>
-                  <Avatar name={r.name} size={26} ring src={r.avatar} />
-                  <span className="tl-text"><span className="tl-name">{who}</span>{' '}<span className="tl-dur">{stale ? 'no punch-out' : aboutHours(ms)}</span></span>
-                </>
-              );
-              const title = `${r.name}: ${fmtTime(r.attendance!.punch_in, tz)} – ${r.attendance!.punch_out ? fmtTime(r.attendance!.punch_out, tz) : stale ? 'no punch-out' : 'now'}`;
-              const style = { width: `${pos(end) - pos(start)}%`, '--i': idx } as React.CSSProperties;
-              const cls = `tl-pill${open ? ' live' : ''}${stale ? ' stale' : ''}`;
-              return (
-                <div key={r.id} className="tl-row">
-                  {/* the gap up to punch-in; near midnight it gives way (see .tl-lead) */}
-                  <i className="tl-lead" style={{ flexBasis: `${pos(start)}%` }} />
-                  {r.href ? <Link href={r.href} className={cls} style={style} title={title}>{body}</Link>
-                    : <span className={cls} style={style} title={title}>{body}</span>}
-                </div>
-              );
-            })}
+            {span.map(({ r, who, shifts }, idx) => (
+              <div key={r.id} className={shifts.length > 1 ? 'tl-row two' : 'tl-row'}>
+                {/* the gap up to punch-in; near midnight it gives way (see .tl-lead) */}
+                <i className="tl-lead" style={{ flexBasis: `${pos(shifts[0].start)}%` }} />
+                {shifts.map((s, k) => {
+                  const second = k > 0;
+                  const dur = s.stale ? 'no punch-out' : shifts.length > 1 ? short(s.ms) : aboutHours(s.ms); // two shifts: exact and compact
+                  const title = `${r.name}${shifts.length > 1 ? `, shift ${k + 1}` : ''}: ${fmtTime(s.inIso, tz)} – ${s.outIso ? fmtTime(s.outIso, tz) : s.stale ? 'no punch-out' : 'now'}`;
+                  const w = `${pos(s.end) - pos(s.start)}%`;
+                  const next = shifts[k + 1];
+                  // the first of two shifts fits its text but never runs into the second, which sits at its real time
+                  const style = { '--i': idx, ...(next ? { minWidth: `max(44px, ${w})`, maxWidth: `max(44px, calc(${pos(next.start) - pos(s.start)}% - 18px))` } : { width: w }) } as unknown as React.CSSProperties;
+                  const cls = `tl-pill${next ? ' first' : ''}${second ? ' second' : ''}${s.open ? ' live' : ''}${s.stale ? ' stale' : ''}`;
+                  const body = second
+                    ? <span className="tl-text"><span className="tl-dur">{dur}</span></span>
+                    : <><Avatar name={r.name} size={26} ring src={r.avatar} /><span className="tl-text"><span className="tl-name">{who}</span>{' '}<span className="tl-dur">{dur}</span></span></>;
+                  const prev = shifts[k - 1];
+                  const pill = r.href
+                    ? <Link href={r.href} className={cls} style={style} title={title} aria-label={title}>{body}</Link>
+                    : <span className={cls} style={style} title={title} aria-label={title}>{body}</span>;
+                  if (!second) return <Fragment key={k}>{pill}</Fragment>;
+                  const gapMs = Date.parse(s.inIso) - Date.parse(prev.outIso!);
+                  const gapTitle = `Break: ${fmtTime(prev.outIso!, tz)} – ${fmtTime(s.inIso, tz)}`;
+                  return (
+                    <Fragment key={k}>
+                      {/* the break fills the space between the pills; the tail after shift 2 pins it to its real time */}
+                      <span className="tl-break" style={{ '--i': idx } as React.CSSProperties} title={gapTitle} aria-label={gapTitle}>
+                        <span className="tl-break-label">Break · {short(gapMs)}</span>
+                      </span>
+                      {pill}
+                      <i className="tl-tail" style={{ flexBasis: `${100 - pos(s.end)}%` }} />
+                    </Fragment>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </div>
       </div>

@@ -364,6 +364,21 @@ p.orb-foot { padding: 14px 18px; font-size: var(--fs-base); }
 a.tl-pill:hover { transform: translateY(-1px); }
 .tl-pill.live { background: linear-gradient(90deg, var(--ink) 75%, color-mix(in srgb, var(--ink) 75%, transparent)); }
 .tl-pill.stale { background: var(--card); color: var(--text); border: 1.5px dashed var(--text); }
+/* a lead's two shifts: each pill at its real time. The first fits its text but stops short of the second (its max-width),
+   shortening the name if it must; the break fills the space between; the tail after shift 2 gives way near midnight. */
+.tl-row.two .tl-lead { flex-shrink: 0; }
+.tl-pill.first { width: max-content; overflow: hidden; flex-wrap: wrap; align-content: flex-start; row-gap: 0; }
+/* no room for the name: the text wraps onto a hidden second line, leaving a clean avatar dot instead of "A…" */
+.tl-pill.first > .avatar { margin: 9px 0; }
+.tl-pill.first .tl-text { flex: none; min-height: 44px; align-items: center; justify-content: center; }
+.tl-tail { min-width: 0; }
+/* the second shift: no avatar or name (the first pill has them), just its hours */
+.tl-pill.second { padding: 0 14px; justify-content: center; }
+.tl-pill.second .tl-dur { margin-left: 0; padding-left: 0; font-weight: 700; color: inherit; }
+.tl-break { flex: 1 1 0; min-width: 18px; height: 44px; display: flex; align-items: center; padding: 0 4px; container-type: inline-size; color: color-mix(in srgb, var(--text) 64%, transparent); }
+.tl-break::before, .tl-break::after { content: ''; flex: 1; min-width: 0; border-top: 2px dashed color-mix(in srgb, var(--text) 32%, transparent); }
+.tl-break-label { flex: none; margin: 0 6px; font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
+@container (max-width: 84px) { .tl-break-label { display: none; } } /* a short break: just the dashed line */
 .tl-pill.stale .avatar.ring { box-shadow: none; }
 .tl-text { flex: 1; display: flex; align-items: baseline; }
 .tl-name { font-size: var(--fs-base); font-weight: 700; }
@@ -374,6 +389,7 @@ a.tl-pill:hover { transform: translateY(-1px); }
   .tl-inner { padding: 0 18px; }
   .tl-hours .minor, .tl-grid.minor { display: none; }
   .tl-text { flex-direction: column; align-items: flex-start; }
+  .tl-pill.first .tl-text { align-items: flex-start; }
   .tl-name { font-size: var(--fs-sm); line-height: 1.2; }
   .tl-dur { margin-left: 0; padding-left: 0; font-size: var(--fs-xs); line-height: 1.2; }
 }
@@ -682,6 +698,11 @@ body:has(.link-pending) .nav-progress { opacity: 1; animation: nav-load 8s cubic
 /* Data draws itself. */
 .tl-pill { animation: tl-grow 700ms var(--ease-out) both; animation-delay: calc(120ms + var(--i, 0) * 60ms); }
 @keyframes tl-grow { from { clip-path: inset(0 100% 0 0 round 999px); } to { clip-path: inset(0 0 0 0 round 999px); } }
+/* two shifts draw in order: first pill, then the break line runs across, then the second pill */
+.tl-break::before, .tl-break::after { transform-origin: left; animation: grow-x 260ms var(--ease-out) both; animation-delay: calc(560ms + var(--i, 0) * 60ms); }
+.tl-break::after { animation-delay: calc(700ms + var(--i, 0) * 60ms); }
+.tl-break-label { animation: fade 300ms ease both; animation-delay: calc(640ms + var(--i, 0) * 60ms); }
+.tl-pill.second { animation-delay: calc(820ms + var(--i, 0) * 60ms); }
 .bar-col span { transform-origin: bottom; animation: grow-y 700ms var(--ease-out) both; animation-delay: calc(150ms + var(--i, 0) * 45ms); }
 @keyframes grow-y { from { transform: scaleY(0); } }
 .progress span { transform-origin: left; animation: grow-x 900ms var(--ease-out) 200ms both; transition: width 0.6s var(--ease-out); }
@@ -721,7 +742,7 @@ body:has(.link-pending) .nav-progress { opacity: 1; animation: nav-load 8s cubic
     animation-name: fade !important; animation-duration: 160ms !important; animation-delay: 0s !important; animation-timing-function: ease-out !important;
   }
   .modal-bg.closing, .modal-bg.closing .modal, .menu.leaving, .toast.leaving, .notice.leaving { animation-name: fade-out !important; animation-duration: 120ms !important; }
-  .tl-pill, .bar-col span, .progress span, .spark-line, .spark-fill, .spark-dot, .ring-fg, .punch.live .circle::after,
+  .tl-pill, .tl-break::before, .tl-break::after, .tl-break-label, .bar-col span, .progress span, .spark-line, .spark-fill, .spark-dot, .ring-fg, .punch.live .circle::after,
   .stars button svg, .react button svg, .steps li.done .tick, .link-pending { animation: none !important; }
   .task.leaving, .msg.leaving { transition-property: opacity, grid-template-rows, padding, margin !important; }
   ::view-transition-group(*) { animation-duration: 0s !important; }
@@ -734,7 +755,7 @@ body:has(.link-pending) .nav-progress { opacity: 1; animation: nav-load 8s cubic
   .icon-btn, .stars button, .react button { min-width: 44px; min-height: 44px; }
   .stars { gap: 0; }
 }
-@media print { .content > *, .tl-pill, .bar-col span, .progress span, .spark-line { animation: none !important; } }
+@media print { .content > *, .tl-pill, .tl-break::before, .tl-break::after, .tl-break-label, .bar-col span, .progress span, .spark-line { animation: none !important; } }
 
 /* ---------- CEO feedback ---------- */
 .react { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; border: 1px solid var(--line); }
@@ -1482,7 +1503,8 @@ html[data-splash='out'] .sp-stage { animation: sp-lift 0.56s cubic-bezier(0.4, 0
 @keyframes sp-gone { to { opacity: 0; visibility: hidden; } }
 @keyframes sp-lift { to { transform: scale(1.05); opacity: 0; } }
 /* the page waits under the splash, then rises in as it lifts */
-html[data-splash='on'] :is(.content > *, .auth > *, .tl-pill, .bar-col span, .progress span, .spark-line, .spark-fill, .spark-dot, .ring-fg) { animation-play-state: paused; }
+html[data-splash='on'] :is(.content > *, .auth > *, .tl-pill, .tl-break-label, .bar-col span, .progress span, .spark-line, .spark-fill, .spark-dot, .ring-fg) { animation-play-state: paused; }
+html[data-splash='on'] .tl-break::before, html[data-splash='on'] .tl-break::after { animation-play-state: paused; }
 
 .sp-stage { --W: min(340px, 72vw); --tx: 459.2; --ty: 303.2; position: relative; width: var(--W); aspect-ratio: 723 / 411; margin-top: calc(var(--W) * -0.24); }
 .sp-wm { position: absolute; inset: 0; }
