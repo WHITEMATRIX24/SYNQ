@@ -43,7 +43,7 @@ export const firstName = (name: string) => {
   const words = name.trim().split(/\s+/);
   return words.find((w) => !/^(\p{L}\.)*\p{L}\.?$/u.test(w)) ?? words[0];
 };
-export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, w: string) => `${n} ${n === 1 ? w : w === 'person' ? 'people' : `${w}s`}`;
 export const roleLabel = (r: Role) => ({ superadmin: 'Super admin', admin: 'Admin', lead: 'Team lead', employee: 'Employee', intern: 'Intern' })[r];
 /** Team members: placed in a team, rated by its lead. */
 export const isMemberRole = (r: Role) => r === 'employee' || r === 'intern';

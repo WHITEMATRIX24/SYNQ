@@ -22,7 +22,8 @@ export function SideNav({ items, role, children }: { items: NavItem[]; role: Rol
   return (
     <nav className="side-nav" aria-label="Main">
       {items.map((n) => (
-        <NavLink key={n.href} href={n.href} className={`side-link${active === n.href ? ' on' : ''}`} aria-current={active === n.href ? 'page' : undefined} title={n.label}>
+        // prefetch: each tab's whole page loads in the background, so a tap opens it at once (kept 2 min: staleTimes.static)
+        <NavLink key={n.href} href={n.href} prefetch className={`side-link${active === n.href ? ' on' : ''}`} aria-current={active === n.href ? 'page' : undefined} title={n.label}>
           {/* one named pill: on navigation it glides from the old item to the new one */}
           {active === n.href && <ViewTransition name="side-pill" share="pill-morph" default="none"><span className="side-pill" aria-hidden="true" /></ViewTransition>}
           <Icon name={n.icon} size={20} />

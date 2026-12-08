@@ -71,7 +71,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
             <RateQueue items={queue} />
           </section>
           <section className="card">
-            <div className="card-head"><h2>Message your team</h2><span className="muted">{plural(members.length, 'person')} get it</span></div>
+            <div className="card-head"><h2>Message your team</h2><span className="muted">{plural(members.length, 'person')} {members.length === 1 ? 'gets' : 'get'} it</span></div>
             <MessageComposer toId={null} toName="Team" />
           </section>
           <section className="card span-all">

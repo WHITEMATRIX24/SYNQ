@@ -26,7 +26,7 @@ export function LeaveForm({ today, approver }: { today: string; approver: string
       <fieldset className="div-pick kind-pick">
         <legend>What kind</legend>
         {LEAVE_KINDS.map((k) => (
-          <label key={k} className={`div-option${kind === k ? ' on' : ''}${k === 'wfh' ? ' wfh' : ''}`}>
+          <label key={k} className={`div-option${kind === k ? ' on' : ''}${k === 'wfh' || k === 'half' ? ` ${k}` : ''}`}>
             <input type="radio" name="leave-kind" checked={kind === k} onChange={() => setKind(k)} required />
             <span className="circle xs dark"><Icon name={KIND_ICON[k]} size={16} /></span>
             <span><b>{leaveLabel(k)}</b><small>{KIND_HINT[k]}</small></span>
