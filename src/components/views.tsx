@@ -250,8 +250,9 @@ export function Segmented({ items, active, label = 'Filter' }: { items: { label:
 }
 
 export type TimelineRow = { id: string; name: string; attendance: Attendance | null; href?: string; avatar?: string | null; leave?: LeaveKind | null };
-/** Gantt of the day: each pill runs from punch-in to punch-out (or now) and is always wide enough for the name it shows.
- *  A team lead who punched in again gets a second pill at its real time, after a dashed break. */
+/** Gantt of the day: each pill runs from punch-in to punch-out (or now) and never past it. One too short for its name shows
+ *  the photo, and grows leftwards on hover to show the rest. A team lead who punched in again gets a second pill at its real
+ *  time, after a dashed break. */
 export function Timeline({ rows, tz, isToday, holiday, wfhDay }: { rows: TimelineRow[]; tz: string; isToday: boolean; holiday?: string | null; wfhDay?: string | null }) {
   // eslint-disable-next-line react-hooks/purity -- server component, rendered once per request
   const now = Date.now();
@@ -303,19 +304,17 @@ export function Timeline({ rows, tz, isToday, holiday, wfhDay }: { rows: Timelin
           <div className="tl-rows">
             {hours.map((h) => <i key={h} className={minor(h) ? 'tl-grid minor' : 'tl-grid'} style={{ left: `${pos(h * 60)}%` }} aria-hidden="true" />)}
             {nowM != null && nowM >= from && nowM <= to && <i className="tl-now" style={{ left: `${pos(nowM)}%` }} aria-hidden="true" />}
-            {span.map(({ r, who, shifts }, idx) => (
+            {span.map(({ r, who, shifts, end }, idx) => (
               <div key={r.id} className={shifts.length > 1 ? 'tl-row two' : 'tl-row'}>
-                {/* the gap up to punch-in; near midnight it gives way (see .tl-lead) */}
+                {/* the gap up to punch-in: gives way when a short pill needs room for its photo (see .tl-lead) */}
                 <i className="tl-lead" style={{ flexBasis: `${pos(shifts[0].start)}%` }} />
                 {shifts.map((s, k) => {
                   const second = k > 0;
                   const dur = s.stale ? 'no punch-out' : shifts.length > 1 ? short(s.ms) : aboutHours(s.ms); // two shifts: exact and compact
                   const title = `${r.name}${r.leave ? ` (${leaveShort(r.leave, true)})` : ''}${shifts.length > 1 ? `, shift ${k + 1}` : ''}: ${fmtTime(s.inIso, tz)} – ${s.outIso ? fmtTime(s.outIso, tz) : s.stale ? 'no punch-out' : 'now'}`;
-                  const w = `${pos(s.end) - pos(s.start)}%`;
-                  const next = shifts[k + 1];
-                  // the first of two shifts fits its text but never runs into the second, which sits at its real time
-                  const style = { '--i': idx, ...(next ? { minWidth: `max(44px, ${w})`, maxWidth: `max(44px, calc(${pos(next.start) - pos(s.start)}% - 18px))` } : { width: w }) } as unknown as React.CSSProperties;
-                  const cls = `tl-pill${next ? ' first' : ''}${second ? ' second' : ''}${s.open ? ' live' : ''}${s.stale ? ' stale' : ''}`;
+                  // exactly as long as the shift: the right end is the real end (the now line for anyone still in)
+                  const style = { '--i': idx, '--w': `${pos(s.end) - pos(s.start)}%` } as React.CSSProperties;
+                  const cls = `tl-pill${shifts.length > 1 && !second ? ' first' : ''}${second ? ' second' : ''}${s.open ? ' live' : ''}${s.stale ? ' stale' : ''}`;
                   const body = second
                     ? <span className="tl-text"><span className="tl-dur">{dur}</span></span>
                     : <><Avatar name={r.name} size={26} ring src={r.avatar} /><span className="tl-text"><span className="tl-name">{who}</span>{' '}<span className="tl-dur">{dur}</span></span></>;
@@ -328,15 +327,16 @@ export function Timeline({ rows, tz, isToday, holiday, wfhDay }: { rows: Timelin
                   const gapTitle = `Break: ${fmtTime(prev.outIso!, tz)} – ${fmtTime(s.inIso, tz)}`;
                   return (
                     <Fragment key={k}>
-                      {/* the break fills the space between the pills; the tail after shift 2 pins it to its real time */}
+                      {/* the break fills the space between the pills */}
                       <span className="tl-break" style={{ '--i': idx } as React.CSSProperties} title={gapTitle} aria-label={gapTitle}>
                         <span className="tl-break-label">Break · {short(gapMs)}</span>
                       </span>
                       {pill}
-                      <i className="tl-tail" style={{ flexBasis: `${100 - pos(s.end)}%` }} />
                     </Fragment>
                   );
                 })}
+                {/* after the last pill: holds its right end on the real end time */}
+                <i className="tl-tail" style={{ flexBasis: `${100 - pos(end)}%` }} />
               </div>
             ))}
           </div>

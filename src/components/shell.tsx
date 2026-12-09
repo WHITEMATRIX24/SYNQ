@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { getClock, homeFor } from '@/lib/session';
-import { currentAttendance, openMessages, pendingFor } from '@/lib/data';
+import { currentAttendance, openMessages, pendingFor, waitingRequests } from '@/lib/data';
 import { isWorkerRole, personLabel } from '@/lib/format';
 import type { Profile, Role } from '@/lib/types';
 import { Arrival, RefreshOnReturn, RememberHome, LiveClock, Notifier, PunchButton, Settings, ThemeToggle } from './client';
@@ -17,6 +17,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: '/admin/teams', label: 'Teams', icon: 'team' },
     { href: '/admin/people', label: 'People', icon: 'users' },
     { href: '/sprints', label: 'Incentive sprints', icon: 'target', short: 'Sprints' },
+    { href: '/clients', label: 'Clients', icon: 'briefcase' },
     { href: '/report', label: 'Daily report', icon: 'report', short: 'Report' },
     { href: '/leave', label: 'Leave & time off', icon: 'calendar', short: 'Leave' },
     { href: '/admin/activity', label: 'Activity log', icon: 'activity', short: 'Activity' },
@@ -25,6 +26,7 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: '/dashboard', label: 'Overview', icon: 'grid' },
     { href: '/people', label: 'People & ratings', icon: 'users', short: 'People' },
     { href: '/sprints', label: 'Incentive sprints', icon: 'target', short: 'Sprints' },
+    { href: '/clients', label: 'Clients', icon: 'briefcase' },
     { href: '/report', label: 'Daily report', icon: 'report', short: 'Report' },
     { href: '/leave', label: 'Leave & time off', icon: 'calendar', short: 'Leave' },
   ],
@@ -49,18 +51,20 @@ export const NAV: Record<Role, NavItem[]> = {
 /** The app frame, rendered once by the (app) layout: it stays on screen while pages change inside it. */
 export async function Shell({ me, children }: { me: Profile; children: ReactNode }) {
   const punches = isWorkerRole(me.role);
+  const watcher = me.role === 'admin' || me.role === 'superadmin';
   const clock = getClock();
-  const [{ today, tz }, att, inbox, pending] = await Promise.all([
+  const [{ today, tz }, att, inbox, pending, asks] = await Promise.all([
     clock,
     punches ? clock.then((c) => currentAttendance(me.id, c.today)) : null,
     punches ? openMessages(me.id) : [],
     pendingFor(me).catch(() => 0), // leave and punch fixes waiting on this person: a count on the Leave tab, never worth breaking the frame
+    watcher ? waitingRequests().catch(() => 0) : 0, // client requests waiting: a count on the Clients tab
   ]);
-  const nav = NAV[me.role].map((n) => (n.href === '/leave' && pending ? { ...n, badge: pending } : n));
+  const badges: Record<string, number> = { '/leave': pending, '/clients': asks };
+  const nav = NAV[me.role].map((n) => (badges[n.href] ? { ...n, badge: badges[n.href] } : n));
   // a team lead can punch in a second time the same day, to finish work later
   const again = me.role === 'lead' && !!att?.punch_out && !att.in_2 && att.date === today;
   const punchState = !att || again ? 'out' : att.punch_out ? 'done' : 'in';
-  const watcher = me.role === 'admin' || me.role === 'superadmin';
   const searchPath = me.role === 'superadmin' ? '/admin/people' : '/people';
 
   return (

@@ -19,11 +19,11 @@ export async function proxy(request: NextRequest) {
   });
   const { data } = await supabase.auth.getClaims();
   // Signed out on an app page: straight to its door with a real redirect, before the page's loading skeleton
-  // streams (a redirect from inside a streamed page only lands after a flash). /admin itself is a door.
+  // streams (a redirect from inside a streamed page only lands after a flash). /admin and /client are doors themselves.
   const path = request.nextUrl.pathname;
   if (!data?.claims && APP_PAGE.test(path)) {
     const url = request.nextUrl.clone();
-    url.pathname = path.startsWith('/admin') ? '/admin' : '/login';
+    url.pathname = path.startsWith('/admin') ? '/admin' : path.startsWith('/client/') ? '/client' : '/login';
     url.search = '';
     const to = NextResponse.redirect(url);
     response.cookies.getAll().forEach((c) => to.cookies.set(c)); // keep any session cookie changes
@@ -32,7 +32,7 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
-const APP_PAGE = /^\/(dashboard|today|team|history|people|report|leave|sprints?|admin\/.+)(\/|$)/;
+const APP_PAGE = /^\/(dashboard|today|team|history|people|report|leave|sprints?|clients|admin\/.+|client\/.+)(\/|$)/;
 
 export const config = {
   matcher: ['/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$|manifest\\.webmanifest$).+)'], // .+ skips "/": the static launch page goes straight from the CDN

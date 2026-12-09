@@ -356,31 +356,42 @@ p.orb-foot { padding: 14px 18px; font-size: var(--fs-base); }
 .tl-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: repeating-linear-gradient(to bottom, var(--line) 0 4px, transparent 4px 8px); }
 .tl-now { position: absolute; top: -4px; bottom: 0; width: 2px; background: var(--text); border-radius: 2px; }
 .tl-now::before { content: ''; position: absolute; top: -4px; left: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--text); }
-/* The whole day fits the card, so no pill hides off to the side. A pill starts at punch-in and is never narrower than
-   its name; near the end of the day the gap before it (.tl-lead) gives way, so the pill slides left instead of running past midnight. */
+/* The whole day fits the card, so no pill hides off to the side. A pill is exactly as long as the shift (--w), so its right end
+   sits on the real end time: the now line for anyone still in. Too short for its name, it shows just the photo (the text wraps
+   onto a hidden second line instead of reading "A…"); hovered or focused, it grows leftwards to show the rest. It is never
+   narrower than its photo: the gap before it (.tl-lead) gives way, so the right end stays put; the tail after it (.tl-tail)
+   only yields once the lead is used up, at the very start of the axis. */
 .tl-row { display: flex; height: 44px; }
 .tl-lead { min-width: 0; }
-.tl-pill { position: relative; flex: none; min-width: max-content; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 9px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: var(--fs-sm); white-space: nowrap; transition: transform 0.15s var(--ease); z-index: 1; }
+.tl-tail { min-width: 0; flex-shrink: 0.001; }
+.tl-pill {
+  position: relative; flex: none; width: max-content; min-width: max(44px, var(--w)); max-width: var(--w); height: 44px; overflow: hidden;
+  display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 0 8px; padding: 0 16px 0 9px;
+  border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: var(--fs-sm); white-space: nowrap;
+  interpolate-size: allow-keywords; transition: transform 0.15s var(--ease), max-width 0.45s var(--ease-settle); z-index: 1;
+}
+.tl-pill > .avatar { margin: 9px 0; }
+.tl-pill:focus-visible { flex-wrap: nowrap; max-width: 420px; z-index: 2; }
+@media (hover: hover) { .tl-pill:hover { flex-wrap: nowrap; max-width: 420px; z-index: 2; } }
+@supports (interpolate-size: allow-keywords) { /* grow exactly to the text; elsewhere the 420px cap above */
+  .tl-pill:focus-visible { max-width: max-content; }
+  @media (hover: hover) { .tl-pill:hover { max-width: max-content; } }
+}
 a.tl-pill:hover { transform: translateY(-1px); }
 .tl-pill.live { background: linear-gradient(90deg, var(--ink) 75%, color-mix(in srgb, var(--ink) 75%, transparent)); }
 .tl-pill.stale { background: var(--card); color: var(--text); border: 1.5px dashed var(--text); }
-/* a lead's two shifts: each pill at its real time. The first fits its text but stops short of the second (its max-width),
-   shortening the name if it must; the break fills the space between; the tail after shift 2 gives way near midnight. */
-.tl-row.two .tl-lead { flex-shrink: 0; }
-.tl-pill.first { width: max-content; overflow: hidden; flex-wrap: wrap; align-content: flex-start; row-gap: 0; }
-/* no room for the name: the text wraps onto a hidden second line, leaving a clean avatar dot instead of "A…" */
-.tl-pill.first > .avatar { margin: 9px 0; }
-.tl-pill.first .tl-text { flex: none; min-height: 44px; align-items: center; justify-content: center; }
-.tl-tail { min-width: 0; }
-/* the second shift: no avatar or name (the first pill has them), just its hours */
-.tl-pill.second { padding: 0 14px; justify-content: center; }
+.tl-pill.stale > .avatar { margin: 7.5px 0; } /* centred inside the dashed border */
+/* the second shift: no avatar or name (the first pill has them), just its hours. An empty first item holds the line, so hours
+   that don't fit wrap out of sight like a name does. */
+.tl-pill.second { padding: 0 14px; column-gap: 0; }
+.tl-pill.second::before { content: ''; height: 44px; }
 .tl-pill.second .tl-dur { margin-left: 0; padding-left: 0; font-weight: 700; color: inherit; }
 .tl-break { flex: 1 1 0; min-width: 18px; height: 44px; display: flex; align-items: center; padding: 0 4px; container-type: inline-size; color: color-mix(in srgb, var(--text) 64%, transparent); }
 .tl-break::before, .tl-break::after { content: ''; flex: 1; min-width: 0; border-top: 2px dashed color-mix(in srgb, var(--text) 32%, transparent); }
 .tl-break-label { flex: none; margin: 0 6px; font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
 @container (max-width: 84px) { .tl-break-label { display: none; } } /* a short break: just the dashed line */
 .tl-pill.stale .avatar.ring { box-shadow: none; }
-.tl-text { flex: 1; display: flex; align-items: baseline; }
+.tl-text { flex: 1 0 auto; display: flex; align-items: baseline; } /* never shrinks: it fits on the first line whole, or wraps away */
 .tl-name { font-size: var(--fs-base); font-weight: 700; }
 .tl-dur { color: var(--ink-muted); margin-left: auto; padding-left: 16px; }
 .tl-pill.stale .tl-dur { color: var(--muted); }
@@ -389,7 +400,6 @@ a.tl-pill:hover { transform: translateY(-1px); }
   .tl-inner { padding: 0 18px; }
   .tl-hours .minor, .tl-grid.minor { display: none; }
   .tl-text { flex-direction: column; align-items: flex-start; }
-  .tl-pill.first .tl-text { align-items: flex-start; }
   .tl-name { font-size: var(--fs-sm); line-height: 1.2; }
   .tl-dur { margin-left: 0; padding-left: 0; font-size: var(--fs-xs); line-height: 1.2; }
 }
@@ -946,8 +956,13 @@ body:has(.link-pending) .nav-progress { opacity: 1; transition: opacity 0.2s 0.1
 .card.ink::before, .notice::before, .toast::before { background: var(--glass-ink-rim); }
 .card.mine::before { display: none; }
 
-/* the sheen: a soft light that follows the pointer across the surface */
+/* the sheen: a soft light that follows the pointer across the surface.
+   GlassLight moves --mx/--my on the hovered surface every frame. Inherited, they restyled everything inside it
+   (10ms a move on a 300-row table card); registered as non-inherited, only the sheen picks them up (0.03ms). */
+@property --mx { syntax: '*'; inherits: false; }
+@property --my { syntax: '*'; inherits: false; }
 .card::after, .side::after, .auth-card::after {
+  --mx: inherit; --my: inherit;
   content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
   background: radial-gradient(520px circle at var(--mx, 50%) var(--my, -60%), var(--glass-sheen), transparent 42%);
   opacity: 0; transition: opacity 0.5s var(--ease-out);
@@ -1324,6 +1339,7 @@ button, a, summary, select { touch-action: manipulation; }
   .side:hover :is(.side-label, .side-word) { opacity: 1; transform: none; transition: opacity 0.3s var(--ease) calc(0.16s + var(--n, 0) * 0.035s), transform 0.5s var(--ease-settle) calc(0.1s + var(--n, 0) * 0.035s); }
   .side-link:nth-child(2) { --n: 1; } .side-link:nth-child(3) { --n: 2; } .side-link:nth-child(4) { --n: 3; }
   .side-link:nth-child(5) { --n: 4; } .side-link:nth-child(6) { --n: 5; } .side-link:nth-child(7) { --n: 6; }
+  .side-link:nth-child(8) { --n: 7; } .side-link:nth-child(9) { --n: 8; }
 }
 @media screen and (min-width: 761px) and (prefers-reduced-motion: reduce) {
   .main, .side, .side-label, .side-word, .side:hover :is(.side-label, .side-word), .side-link > svg, .side-brand > .logo { transition-duration: 0.01ms !important; transition-delay: 0s !important; }
@@ -2036,6 +2052,9 @@ html[data-splash='on'] .auth * { animation-play-state: paused; }
   /* eight tabs (the super admin's, with Leave) on a 360px phone */
   .side-nav:has(> :nth-child(8)) { gap: 0; }
   .side-nav:has(> :nth-child(8)) .side-short { font-size: 9.5px; }
+  /* nine tabs (the super admin's, with Clients) */
+  .side:has(.side-nav > :nth-child(9)) { padding: 0 2px; }
+  .side-nav:has(> :nth-child(9)) .side-short { font-size: 9px; letter-spacing: -0.01em; }
 }
 
 /* ---------- waiting approvals: a teal count on the Leave tab's icon (teal marks live things) ---------- */
@@ -2165,3 +2184,75 @@ html[data-splash='on'] .auth * { animation-play-state: paused; }
   .dd.leaving { animation-name: fade-out !important; animation-duration: 120ms !important; }
 }
 @media (prefers-reduced-transparency: reduce) { .dd { backdrop-filter: none; } }
+
+/* ---------- client portal ---------- */
+/* a project's stages: dots on a rail; reached ones fill with White Matrix blue and carry the day, the current one is ringed */
+.stage-track { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.stage {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; text-align: center; line-height: 1.25;
+  animation: rise 420ms var(--ease-out) backwards; animation-delay: calc(160ms + var(--i, 0) * 70ms);
+}
+.stage + .stage::before { content: ''; position: absolute; top: 15px; left: calc(-50% + 24px); right: calc(50% + 24px); height: 2px; border-radius: 2px; background: var(--line); }
+.stage.done::before { background: var(--accent); }
+.stage.now::before { background: linear-gradient(90deg, var(--accent), var(--line)); }
+.stage-dot {
+  display: grid; place-items: center; width: 32px; height: 32px; margin-bottom: 5px; border-radius: 50%;
+  border: 1.5px solid var(--line); background: var(--card); color: var(--muted); font-size: var(--fs-xs); font-weight: 700;
+}
+.stage.done .stage-dot { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.stage.now .stage-dot { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 15%, transparent); }
+.stage b { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.stage.later b { color: var(--muted); font-weight: 600; }
+.stage-on { min-height: 1.25em; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); text-wrap: balance; }
+.stage.now .stage-on { color: var(--accent); }
+.stage-track.sm .stage-dot { width: 24px; height: 24px; margin-bottom: 3px; }
+.stage-track.sm .stage + .stage::before { top: 11px; left: calc(-50% + 18px); right: calc(50% + 18px); }
+.stage-track.sm b { font-size: var(--fs-xs); }
+
+/* a project card on the client's home: percent and stage, the bar, the stages, then who leads it and the latest delivery */
+.portal-card { gap: 16px; }
+.portal-score { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.portal-score .chip { gap: 5px; margin-bottom: 6px; }
+.portal-foot { display: flex; flex-direction: column; gap: 10px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); }
+.portal-leads { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: var(--fs-sm); font-weight: 600; }
+.portal-leads > span:last-child, .portal-line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.portal-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--fs-sm); }
+.portal-line small { flex: none; font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.portal-line > span { flex: 1; font-weight: 600; }
+.portal-line em { flex: none; font-style: normal; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.portal-latest { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: auto; }
+.portal-latest b { font-size: var(--fs-xl); font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; overflow-wrap: anywhere; }
+
+/* one project in full */
+.portal-stages { gap: 22px; }
+.portal-progress { display: flex; align-items: center; gap: 20px; }
+.portal-progress .progress { flex: 1; }
+.portal-team { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding-top: 18px; border-top: 1px solid var(--line); }
+.lead-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.lead-chips li { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 5px; border-radius: 999px; border: 1px solid var(--line); font-size: var(--fs-sm); font-weight: 600; }
+.plan-group { display: flex; flex-direction: column; gap: 10px; }
+.plan-group + .plan-group { margin-top: 10px; }
+.tick.on { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+details.more > summary { display: inline-flex; align-items: center; gap: 6px; padding: 8px 0 2px; list-style: none; cursor: pointer; font-size: var(--fs-sm); font-weight: 700; color: var(--accent); }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more[open] > summary { margin-bottom: 8px; }
+
+/* requests: the client's list with White Matrix's answer under each, and the waiting ones on the Clients tab */
+.my-reqs li.client-req { align-items: flex-start; }
+.client-req .req-main { flex: 1; }
+.req-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; margin-top: 5px; }
+.req-reason.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.my-reqs .req-main > span.req-answer { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; padding: 8px 12px; border-radius: 14px; background: var(--soft); color: var(--text); overflow-wrap: anywhere; }
+.req-answer small { font-size: var(--fs-xs); font-weight: 700; color: var(--accent); }
+.req.client-ask { --k: var(--accent); }
+.client-ask .decide .seg.wide { width: min(320px, 100%); }
+.clients-table td.wrap { white-space: normal; min-width: 240px; }
+.client-projects { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+@media (max-width: 760px) {
+  .my-reqs li.client-req .req-main { flex: 1 1 0; }
+  .req-side { flex-direction: row; flex-wrap: wrap; align-items: center; width: 100%; margin-top: 0; padding-left: 52px; }
+  .portal-progress { gap: 14px; }
+  .stage b { font-size: var(--fs-xs); }
+  .client-ask .decide .seg.wide { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .stage { animation-name: fade !important; animation-duration: 160ms !important; animation-delay: 0s !important; } }

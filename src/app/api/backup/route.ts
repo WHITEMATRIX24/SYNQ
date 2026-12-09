@@ -3,7 +3,7 @@
 import { getMe } from '@/lib/session';
 import { adminClient } from '@/lib/supabase';
 
-const TABLES = ['profiles', 'teams', 'attendance', 'tasks', 'messages', 'audit', 'projects', 'lead_projects', 'sprints', 'sprint_targets', 'holidays', 'leave_requests', 'corrections'] as const;
+const TABLES = ['profiles', 'teams', 'attendance', 'tasks', 'messages', 'audit', 'projects', 'lead_projects', 'sprints', 'sprint_targets', 'holidays', 'leave_requests', 'corrections', 'clients', 'client_projects', 'client_requests'] as const;
 
 async function dump(table: string) {
   const rows: unknown[] = [];

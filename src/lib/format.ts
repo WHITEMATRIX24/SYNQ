@@ -165,6 +165,29 @@ export const milestoneLabel = (m: Milestone) => ({
 export const TRAINEE_KPIS: TraineeKpi[] = ['yes', 'exception', 'no'];
 export const traineeLabel = (t: TraineeKpi) => ({ yes: 'Yes, a trainee joined', exception: 'No, exception requested', no: 'No trainee' })[t];
 
+/* ---------------- client portal ---------------- */
+/** The stages a client follows, in order. Takeover appears only for a project taken over from someone else. */
+export type Stage = 'takeover' | 'mvp' | 'uat' | 'uat_fix' | 'production';
+export const stageLabel = (s: Stage) => ({ takeover: 'Takeover', mvp: 'MVP', uat: 'UAT', uat_fix: 'UAT fixes', production: 'Live' })[s];
+/** A delivered target's tag for clients: its stage, or "Milestone" for anything else. */
+export const deliverableLabel = (m: Milestone) => (m === 'other' ? 'Milestone' : stageLabel(m));
+export type StageStep = { stage: Stage; on: string | null; state: 'done' | 'now' | 'later' };
+
+/** Where a project stands, from its leads' sprint targets. A stage is reached the day its first target was done (a target
+ *  missed in one sprint is set again in the next, so one done is enough); reaching a later stage passes the ones before it,
+ *  dated only if they were tracked. Progress counts reached stages, so a project is at 100% once it is live. */
+export function projectStages(targets: { milestone: Milestone; done_on: string | null }[]) {
+  const order: Stage[] = targets.some((t) => t.milestone === 'takeover') ? ['takeover', 'mvp', 'uat', 'uat_fix', 'production'] : ['mvp', 'uat', 'uat_fix', 'production'];
+  const dates = order.map((s) => targets.reduce<string | null>((first, t) => (t.milestone === s && t.done_on && (!first || t.done_on < first) ? t.done_on : first), null));
+  const reached = dates.reduce((n, d, i) => (d ? i + 1 : n), 0);
+  return {
+    steps: order.map((stage, i): StageStep => ({ stage, on: dates[i], state: i < reached ? 'done' : i === reached ? 'now' : 'later' })),
+    percent: Math.round((reached / order.length) * 100),
+    current: reached < order.length ? order[reached] : null, // null: live
+  };
+}
+export type ProjectStages = ReturnType<typeof projectStages>;
+
 /** What a claim's chip says, from its status and the calendar. */
 export function claimState(status: SprintStatus | null | undefined, start: string, today: string) {
   const s = sprintOf(start);
@@ -208,4 +231,12 @@ if (process.env.NODE_ENV !== 'production') {
   const runs = dayRuns([{ day: '2026-12-24', name: 'Break', kind: 'holiday' }, { day: '2026-12-25', name: 'Break', kind: 'holiday' }, { day: '2026-12-26', name: 'Break', kind: 'wfh' },
     { day: '2026-12-28', name: 'Break', kind: 'wfh' }, { day: '2026-12-31', name: 'Eve', kind: 'holiday' }, { day: '2027-01-01', name: 'New Year', kind: 'holiday' }]);
   console.assert(runs.map((r) => `${r.days.join('+')}:${r.kind}`).join(' ') === '2026-12-24+2026-12-25:holiday 2026-12-26:wfh 2026-12-28:wfh 2026-12-31:holiday 2027-01-01:holiday', 'dayRuns');
+  const st = (ts: [Milestone, string | null][]) => projectStages(ts.map(([milestone, done_on]) => ({ milestone, done_on })));
+  const s0 = st([]), s1 = st([['mvp', '2026-12-05'], ['mvp', null], ['uat', null]]), s2 = st([['uat', '2026-12-08']]);
+  const s3 = st([['takeover', '2026-11-02'], ['production', '2026-12-01'], ['production', '2026-11-30']]), s4 = st([['other', '2026-12-01']]);
+  console.assert(s0.percent === 0 && s0.current === 'mvp' && s0.steps.length === 4 && s0.steps[0].state === 'now' && s0.steps[1].state === 'later', 'stages: nothing yet');
+  console.assert(s1.percent === 25 && s1.current === 'uat' && s1.steps[0].on === '2026-12-05' && s1.steps[1].state === 'now', 'stages: one done target reaches MVP');
+  console.assert(s2.percent === 50 && s2.steps[0].state === 'done' && s2.steps[0].on === null && s2.current === 'uat_fix', 'stages: a later stage passes the earlier ones');
+  console.assert(s3.percent === 100 && s3.current === null && s3.steps.length === 5 && s3.steps[4].on === '2026-11-30' && s3.steps[2].state === 'done', 'stages: live, earliest date');
+  console.assert(s4.percent === 0 && s4.current === 'mvp' && deliverableLabel('other') === 'Milestone' && deliverableLabel('uat_fix') === 'UAT fixes', 'stages: other milestones move no stage');
 }

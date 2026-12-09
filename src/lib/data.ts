@@ -1,8 +1,8 @@
 import 'server-only';
 import { cache } from 'react';
 import { adminClient } from './supabase';
-import { BACKDATE, addDays, addedByHand, leaveOn, sprintBefore, workedMs } from './format';
-import type { Attendance, Correction, DayKind, Division, Holiday, LeaveRequest, Message, Profile, Project, ProjectKind, Sprint, SprintTarget, Task, Team } from './types';
+import { BACKDATE, addDays, addedByHand, leaveOn, projectStages, sprintAfter, sprintBefore, sprintOf, workedMs } from './format';
+import type { Attendance, ClientAccount, Correction, DayKind, Division, Holiday, LeaveRequest, Message, Milestone, Profile, Project, ProjectKind, ProjectRequest, Sprint, SprintTarget, Task, Team } from './types';
 
 const db = () => adminClient();
 type DbError = { message: string; code?: string };
@@ -522,4 +522,93 @@ export const pendingFor = cache(async (viewer: Profile) => {
   };
   const [a, b] = await Promise.all([count('leave_requests'), count('corrections')]);
   return a + b;
+});
+
+/* ---------------- client portal ---------------- */
+// Until migration 20261213000000_client_portal.sql runs there are no client tables: nobody is a client, and the Clients tab
+// asks for the migration.
+const CLIENT_COLS = 'id, username, name, company, active';
+const REQUEST_COLS = 'id, client_id, name, details, wanted_by, status, project_id, decided_at, decision_note, created_at';
+
+/** A client's account (active or not), or null. */
+export const clientById = cache(async (id: string): Promise<ClientAccount | null> => {
+  const { data, error } = await db().from('clients').select(CLIENT_COLS).eq('id', id).maybeSingle();
+  if (error && dbError(error) instanceof NotSetUp) return null;
+  if (error) throw new Error(error.message);
+  return data as ClientAccount | null;
+});
+
+type PortalTarget = Pick<SprintTarget, 'id' | 'project_id' | 'milestone' | 'title' | 'done_on'> & { sprint: { starts_on: string } | null };
+type LeadLink = { project_id: number; lead: { name: string; avatar_url: string | null; active: boolean } | null };
+export type PlannedItem = { id: number; title: string; milestone: Milestone };
+
+/** What a client sees of the projects given to them, read from the leads' sprint targets: the stages and progress, the
+ *  leads, what was delivered (newest first) and what is planned this sprint and next. Never evidence, claims or amounts. */
+export const clientPortal = cache((clientId: string, today: string) => ready(async () => {
+  const [links, requests] = await Promise.all([
+    all<{ project_id: number }>((a, b) => db().from('client_projects').select('project_id').eq('client_id', clientId).order('id').range(a, b) as unknown as Res<{ project_id: number }>),
+    all<ProjectRequest>((a, b) => db().from('client_requests').select(REQUEST_COLS).eq('client_id', clientId).order('created_at', { ascending: false }).range(a, b) as unknown as Res<ProjectRequest>),
+  ]);
+  const ids = links.map((l) => l.project_id);
+  const [projects, leads, targets] = ids.length ? await Promise.all([
+    all<Project>((a, b) => db().from('projects').select('id, name, kind, client, archived, created_by').in('id', ids).order('name').range(a, b) as unknown as Res<Project>),
+    all<LeadLink>((a, b) => db().from('lead_projects').select('project_id, lead:profiles!lead_projects_lead_id_fkey(name, avatar_url, active)')
+      .in('project_id', ids).order('id').range(a, b) as unknown as Res<LeadLink>),
+    all<PortalTarget>((a, b) => db().from('sprint_targets').select('id, project_id, milestone, title, done_on, sprint:sprints(starts_on)')
+      .in('project_id', ids).order('id').range(a, b) as unknown as Res<PortalTarget>),
+  ]) : [[], [], []];
+  const now = sprintOf(today).start, next = sprintAfter(now);
+  return {
+    sprints: { now, next },
+    projects: projects.sort((a, b) => Number(a.archived) - Number(b.archived)).map((p) => {
+      const mine = targets.filter((t) => t.project_id === p.id);
+      // a target two leads both set (or one carried into the next sprint) is listed once
+      const planned = (start: string) => [...new Map(mine.filter((t) => !t.done_on && t.sprint?.starts_on === start)
+        .map((t): [string, PlannedItem] => [`${t.milestone}:${t.title.trim().toLowerCase()}`, { id: t.id, title: t.title, milestone: t.milestone }])).values()];
+      return {
+        id: p.id, name: p.name, archived: p.archived,
+        stages: projectStages(mine),
+        leads: leads.filter((l) => l.project_id === p.id && l.lead?.active).map((l) => ({ name: l.lead!.name, avatar_url: l.lead!.avatar_url })),
+        delivered: mine.filter((t) => t.done_on).map((t) => ({ id: t.id, title: t.title, milestone: t.milestone, done_on: t.done_on as string }))
+          .sort((a, b) => b.done_on.localeCompare(a.done_on) || b.id - a.id),
+        planned: { now: planned(now), next: planned(next) },
+      };
+    }),
+    requests,
+  };
+}));
+export type ClientPortal = NonNullable<Awaited<ReturnType<typeof clientPortal>>>;
+export type PortalProject = ClientPortal['projects'][number];
+
+type RequestRow = ProjectRequest & { client: { name: string; company: string } | null; decider?: { name: string } | null };
+const toRequest = ({ client, decider, ...r }: RequestRow) => ({ ...r, client_name: client?.name ?? 'Removed client', company: client?.company ?? '', decided_by_name: decider?.name ?? null });
+
+/** The Clients tab: every client with the projects they see, every project, requests waiting (oldest first) and the latest answered. */
+export const clientsDesk = () => ready(async () => {
+  const [clients, links, projects, waiting, answered] = await Promise.all([
+    all<ClientAccount & { created_at: string }>((a, b) => db().from('clients').select(`${CLIENT_COLS}, created_at`)
+      .order('active', { ascending: false }).order('company').order('name').range(a, b) as unknown as Res<ClientAccount & { created_at: string }>),
+    all<{ client_id: string; project_id: number }>((a, b) => db().from('client_projects').select('client_id, project_id').order('id').range(a, b) as unknown as Res<{ client_id: string; project_id: number }>),
+    allProjects(),
+    all<RequestRow>((a, b) => db().from('client_requests').select(`${REQUEST_COLS}, client:clients(name, company)`)
+      .eq('status', 'waiting').order('created_at').range(a, b) as unknown as Res<RequestRow>),
+    db().from('client_requests').select(`${REQUEST_COLS}, client:clients(name, company), decider:profiles!client_requests_decided_by_fkey(name)`)
+      .neq('status', 'waiting').order('decided_at', { ascending: false }).limit(12),
+  ]);
+  if (answered.error) throw dbError(answered.error);
+  return {
+    clients: clients.map((c) => ({ ...c, projects: links.filter((l) => l.client_id === c.id).map((l) => l.project_id) })),
+    projects,
+    waiting: waiting.map(toRequest),
+    answered: (answered.data as unknown as RequestRow[]).map(toRequest),
+  };
+});
+export type ClientsDesk = NonNullable<Awaited<ReturnType<typeof clientsDesk>>>;
+
+/** Client requests waiting for the CEO or the super admin: the count on the Clients tab. 0 before the migration. */
+export const waitingRequests = cache(async () => {
+  const { count, error } = await db().from('client_requests').select('id', { count: 'exact', head: true }).eq('status', 'waiting');
+  if (error && dbError(error) instanceof NotSetUp) return 0;
+  if (error) throw new Error(error.message);
+  return count ?? 0;
 });

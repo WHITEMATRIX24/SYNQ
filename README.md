@@ -12,6 +12,7 @@ Next.js 16 (App Router) + Supabase (Postgres + Auth). Black & white liquid-glass
 | Team lead | `/login` | Punch in/out; log and rate each member's tasks 1–5 stars (with notes); a **To rate** queue of every unrated task from the last 14 days; a **This week** summary per member; send to-dos and notes to one member or the whole team; download the team CSV; log own work; **incentive sprint**: pick projects, set and tick off targets, submit the claim |
 | Employee | `/login` | Punch in/out; add today's tasks; see their ratings, CEO reactions and to-dos, and history |
 | Intern | `/intern` | The same portal as employees, with an Intern badge. Rated by their team lead |
+| Client | `/client` | Only the projects given to them: each project's stage (Takeover if it applies → MVP → UAT → UAT fixes → Live) with the day each was reached, percent complete, the team lead(s), what was delivered and what is planned this sprint and next. Ask for a new project and see the answer. Never sees evidence, claims, money, people or attendance |
 
 ### Divisions: Tech and Business Development (BD)
 
@@ -29,6 +30,10 @@ The company's incentive claim form, built in. Every month has three sprints: **S
 - **KPIs** are worked out from the ticked-off targets: a client milestone this sprint, internal project progress this sprint, internal progress within the last five sprints, plus the lead's trainee answer.
 - **The CEO and the super admin** (`/sprints`) see every lead's targets, KPIs and claim for any sprint, review the queue of submitted claims oldest first, approve an amount (at most ₹5,000 a sprint, so at most ₹15,000 a month) or return the claim with a note, and keep the shared project list tidy (rename, archive). Submits, withdrawals, reviews and project changes are in the activity log.
 
+### Client portal
+
+The CEO and the super admin add client accounts on **Clients** (`/clients`): contact person, company, username and password, and the projects the client follows. Clients sign in at `/client`, and each door admits only its own people. What a client sees comes from the leads' sprint targets: a stage is reached on the day its first target was ticked off, and percent complete counts the stages reached. Requests a client sends wait on the Clients tab (the tab shows how many) until someone accepts one, as a new project or an existing one, or declines it with a note; the client sees the answer and can withdraw a request while it waits. Every change is in the activity log.
+
 Punch times are stamped by the database (`now()`) inside the `punch()` function. Nobody can type or edit a time.
 "Today" is the company day in **Asia/Kolkata** — change `company_tz()` in the migration if you need another zone.
 
@@ -37,8 +42,8 @@ Punch times are stamped by the database (`now()`) inside the `punch()` function.
 1. Create a Supabase project.
 2. **Run the schema**: open SQL Editor, paste `supabase/setup-all.sql` and run it once. It is every file in `supabase/migrations/` in order:
    `20261205000000_init.sql`, `20261206000000_ceo_feedback.sql`, `20261207000000_interns_avatars.sql` (creates the public `avatars` storage bucket), `20261208000000_sprints.sql` (incentive sprints),
-   `20261209000000_detailed_tasks.sql`, `20261210000000_lead_second_shift.sql`, `20261211000000_leave_corrections.sql` (leave, holidays, punch fixes) and `20261212000000_company_wfh_days.sql` (company work-from-home days).
-   **Already set up?** Run only the migrations you haven't run yet, e.g. just `20261212000000_company_wfh_days.sql`. Never run `setup-all.sql` on a project that has data.
+   `20261209000000_detailed_tasks.sql`, `20261210000000_lead_second_shift.sql`, `20261211000000_leave_corrections.sql` (leave, holidays, punch fixes), `20261212000000_company_wfh_days.sql` (company work-from-home days) and `20261213000000_client_portal.sql` (client accounts and their project requests).
+   **Already set up?** Run only the migrations you haven't run yet, e.g. just `20261213000000_client_portal.sql`. Never run `setup-all.sql` on a project that has data.
    (Or with the CLI: `npx supabase link --project-ref <ref>` then `npx supabase db push`.)
 3. **Auth settings** (Authentication → Sign In / Providers → Email): keep Email enabled. Turn **off** "Allow new users to sign up" — accounts are only created by the super admin. Email confirmation doesn't matter (accounts are created pre-confirmed).
 4. **Keys**: `.env.local` already has this project's URL and publishable key. Add the **secret key** (Project Settings → API Keys → Secret keys, `sb_secret_…`) to `SUPABASE_SECRET_KEY=`.
@@ -59,7 +64,7 @@ Open http://localhost:3000/admin, sign in as the super admin, then:
 1. **People → Add person**: add the CEO (role Admin (CEO)), then Tech and BD leads and employees — each asks which division. Share each username + password privately.
 2. **Teams**: under Tech and under Business Development, create teams, pick each lead, add employees.
 
-Everyone else signs in at http://localhost:3000/login — interns at http://localhost:3000/intern.
+Everyone else signs in at http://localhost:3000/login — interns at http://localhost:3000/intern, clients at http://localhost:3000/client.
 
 ## Running on the free Supabase plan
 
@@ -83,6 +88,7 @@ Hosting is free too: any free Node host works. Note Vercel's free **Hobby** plan
 - Row Level Security is **on** for every table with **no policies**, so the browser key can read or write nothing directly.
 - All reads/writes run on the Next.js server with the secret key, after a role check in `src/app/actions.ts` / each page.
 - The only thing a signed-in user's own token can do is call `punch('in'|'out')`.
+- A client is a sign-in with a `clients` row and no `profiles` row, so every staff page and action already turns them away. Client pages read only the projects in their own `client_projects` rows, and never evidence, claims or amounts.
 
 ## Deploy to production
 

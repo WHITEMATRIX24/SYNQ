@@ -162,11 +162,11 @@ const POSITIONS = ['employee:tech', 'employee:bd', 'intern:tech', 'intern:bd', '
 const positionOf = (u: Pick<User, 'role' | 'division'>) => (u.role === 'admin' ? 'admin' : `${u.role}:${u.division}`);
 const positionLabel = (p: string) => { const [r, d] = p.split(':'); return personLabel(r as Role, (d as Division) ?? null); };
 
-const randomPassword = () => {
+export const randomPassword = () => {
   const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   return Array.from(crypto.getRandomValues(new Uint32Array(12)), (n) => a[n % a.length]).join('');
 };
-const toUsername = (name: string) => name.trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9._-]/g, '').slice(0, 32);
+export const toUsername = (name: string) => name.trim().toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9._-]/g, '').slice(0, 32);
 
 export function PeopleManager({ users, teams, q }: { users: User[]; teams: Team[]; q: string }) {
   const [filter, setFilter] = useState(q);
@@ -253,7 +253,7 @@ function PersonRow({ u, teams, onEdit }: { u: User; teams: Team[]; onEdit: () =>
   );
 }
 
-function PasswordField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function PasswordField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <label className="field"><span>Password</span>
       <span className="row-gap">

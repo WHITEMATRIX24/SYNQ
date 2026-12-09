@@ -1,6 +1,6 @@
 -- Synq: complete database setup in ONE paste.
 -- Supabase → SQL Editor → New query → paste this whole file → Run. Safe on a fresh project.
--- (Same as running migrations/ 2026120500…, 2026120600…, 2026120700…, 2026120800… in order. Do not run both.)
+-- (Same as running every file in migrations/, 2026120500… to 2026121300…, in order. Do not run both.)
 -- Generated from supabase/migrations/ — edit those, then regenerate.
 
 
@@ -465,10 +465,63 @@ alter table public.holidays add column if not exists kind text not null default 
 -- Supabase reloads the API's schema cache on its own after a change like this; this makes sure of it elsewhere.
 notify pgrst, 'reload schema';
 
+-- ======== migrations/20261213000000_client_portal.sql ========
+-- Client portal: clients sign in at /client, follow the projects given to them (stages, progress, what was delivered and
+-- what is planned, all read from the leads' sprint targets) and ask for new projects. The CEO and the super admin manage
+-- clients from the Clients tab. Run after 20261212000000_company_wfh_days.sql. Until it runs, /client and /clients ask for it.
+-- A client is a sign-in with a clients row and no profiles row, so staff lists, attendance, reports and messages (which all
+-- read profiles) never include clients.
+
+create table public.clients (
+  id uuid primary key references auth.users (id) on delete cascade,
+  username text not null unique check (username ~ '^[a-z0-9._-]{3,32}$'),
+  name text not null check (char_length(name) between 1 and 80),     -- the contact person
+  company text not null check (char_length(company) between 1 and 80),
+  active boolean not null default true,
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+-- The projects each client can see.
+create table public.client_projects (
+  id bigint generated always as identity primary key,
+  client_id uuid not null references public.clients (id) on delete cascade,
+  project_id bigint not null references public.projects (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  unique (client_id, project_id)
+);
+create index client_projects_project on public.client_projects (project_id);
+
+-- A client asks for a new project. Accepted requests point at the project they became; a client may withdraw (delete)
+-- a request only while it waits.
+create table public.client_requests (
+  id bigint generated always as identity primary key,
+  client_id uuid not null references public.clients (id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 80),
+  details text not null check (char_length(details) between 1 and 2000),
+  wanted_by date,
+  status text not null default 'waiting' check (status in ('waiting', 'accepted', 'declined')),
+  project_id bigint references public.projects (id) on delete set null,
+  decided_by uuid references public.profiles (id) on delete set null,
+  decided_at timestamptz,
+  decision_note text check (decision_note is null or char_length(decision_note) <= 1000),
+  created_at timestamptz not null default now(),
+  constraint client_requests_decided_ck check ((status = 'waiting') = (decided_at is null))
+);
+create index client_requests_client on public.client_requests (client_id);
+create index client_requests_waiting on public.client_requests (created_at) where status = 'waiting';
+
+-- Same model as every other table: the browser never reads tables directly; the server checks access.
+alter table public.clients enable row level security;
+alter table public.client_projects enable row level security;
+alter table public.client_requests enable row level security;
+
+notify pgrst, 'reload schema';
+
 -- ======== check ========
--- The result should show: 12 tables, the holidays kind column, punch + company_clock functions, and the avatars bucket.
+-- The result should show: 15 tables, the holidays kind column, punch + company_clock functions, and the avatars bucket.
 select
-  (select count(*) from pg_tables where schemaname = 'public' and tablename in ('profiles','teams','attendance','tasks','messages','projects','lead_projects','sprints','sprint_targets','holidays','leave_requests','corrections')) as tables_of_12,
+  (select count(*) from pg_tables where schemaname = 'public' and tablename in ('profiles','teams','attendance','tasks','messages','projects','lead_projects','sprints','sprint_targets','holidays','leave_requests','corrections','clients','client_projects','client_requests')) as tables_of_15,
   (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'holidays' and column_name = 'kind') as holiday_kind_of_1,
   (select count(*) from pg_proc where proname in ('punch','company_clock')) as functions_of_2,
   (select count(*) from storage.buckets where id = 'avatars') as avatar_bucket_of_1;

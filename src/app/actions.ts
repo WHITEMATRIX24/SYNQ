@@ -3,14 +3,14 @@
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { adminClient, passwordCheckClient, userClient } from '@/lib/supabase';
-import { getClock, getMe, homeFor } from '@/lib/session';
-import { leadTeam, profileById, teamById } from '@/lib/data';
+import { getClient, getClock, getMe, homeFor } from '@/lib/session';
+import { clientById, leadTeam, profileById, teamById } from '@/lib/data';
 import {
   BACKDATE, MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, addDays, addedByHand, daysBetween, divisionShort, firstName, fmtDateShort, fmtSpan, fmtTime, inr, isDate,
   isDivision, isLeaveKind, isMemberRole, isTime, isWorkerRole, kindLabel, leaveLabel, plural, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
 } from '@/lib/format';
 import { usernameToEmail } from '@/lib/env';
-import type { ActionResult, DayKind, Division, LeaveKind, Milestone, Profile, Project, ProjectKind, RequestStatus, Role, SprintStatus, TraineeKpi } from '@/lib/types';
+import type { ActionResult, ClientAccount, DayKind, Division, LeaveKind, Milestone, Profile, Project, ProjectKind, ProjectRequestStatus, RequestStatus, Role, SprintStatus, TraineeKpi } from '@/lib/types';
 
 const ok = (message?: string): ActionResult => ({ ok: true, message });
 const fail = (error: string): ActionResult => ({ ok: false, error });
@@ -22,6 +22,10 @@ const USERNAME = /^[a-z0-9._-]{3,32}$/;
 
 async function audit(actor: Profile, action: string, detail: string) {
   await db().from('audit').insert({ actor_id: actor.id, action, detail });
+}
+/** A client did it: clients have no profile, so the entry names them in its detail (the log shows them as a client). */
+async function auditClient(c: ClientAccount, action: `client.${string}`, detail: string) {
+  await db().from('audit').insert({ actor_id: null, action, detail: `${c.name} (${c.company}) ${detail}` });
 }
 async function isLeadOf(actor: Profile, target: Profile | null) {
   if (actor.role !== 'lead' || !target || !isMemberRole(target.role) || target.team_id == null) return false;
@@ -42,7 +46,7 @@ async function me(...roles: Role[]) {
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
 /* ---------------- auth ---------------- */
-export async function signIn(area: 'main' | 'admin' | 'intern', _prev: unknown, form: FormData): Promise<ActionResult> {
+export async function signIn(area: 'main' | 'admin' | 'intern' | 'client', _prev: unknown, form: FormData): Promise<ActionResult> {
   const username = str(form.get('username')).toLowerCase();
   const password = typeof form.get('password') === 'string' ? (form.get('password') as string) : '';
   if (!username || !password) return fail('Enter your username and password.');
@@ -50,6 +54,16 @@ export async function signIn(area: 'main' | 'admin' | 'intern', _prev: unknown, 
   const { data, error } = await sb.auth.signInWithPassword({ email: usernameToEmail(username), password });
   if (error || !data.user) return fail(error?.status === 429 ? 'Too many attempts. Try again in a few minutes.' : 'Incorrect username or password.');
   const profile = await profileById(data.user.id);
+  // A sign-in is staff (a profile) or a client (a clients row, at /client), never both.
+  const client = profile ? null : await clientById(data.user.id);
+  if (client || area === 'client') {
+    if (client?.active && area === 'client') redirect('/client');
+    await sb.auth.signOut();
+    if (client && !client.active) return fail('This account has been deactivated.');
+    if (client) return fail('Clients sign in on the client page: go to /client.');
+    if (profile?.active) return fail(`This page is for clients. Sign in at ${profile.role === 'superadmin' ? '/admin' : profile.role === 'intern' ? '/intern' : '/login'}.`);
+    return fail(profile ? 'This account has been deactivated.' : 'Incorrect username or password.');
+  }
   // Each door lets in its own people: /admin the super admin, /intern interns, /login everyone else.
   const door = profile?.role === 'superadmin' ? 'admin' : profile?.role === 'intern' ? 'intern' : 'main';
   if (!profile || !profile.active || door !== area) {
@@ -63,20 +77,24 @@ export async function signIn(area: 'main' | 'admin' | 'intern', _prev: unknown, 
 
 export async function signOut() {
   const m = await getMe();
+  const c = m ? null : await getClient();
   const sb = await userClient();
   await sb.auth.signOut();
-  redirect(m?.role === 'superadmin' ? '/admin' : m?.role === 'intern' ? '/intern' : '/login'); // back to their own door
+  redirect(c ? '/client' : m?.role === 'superadmin' ? '/admin' : m?.role === 'intern' ? '/intern' : '/login'); // back to their own door
 }
 
 export async function changePassword(current: string, next: string): Promise<ActionResult> {
   const m = await me();
-  if (!m) return fail('Please sign in again.');
+  const c = m ? null : await getClient(); // clients change their own password too
+  const who = m ?? c;
+  if (!who) return fail('Please sign in again.');
   if (typeof next !== 'string' || next.length < 8) return fail('New password must be at least 8 characters.');
-  const check = await passwordCheckClient().auth.signInWithPassword({ email: usernameToEmail(m.username), password: String(current) });
+  const check = await passwordCheckClient().auth.signInWithPassword({ email: usernameToEmail(who.username), password: String(current) });
   if (check.error) return fail('Your current password is incorrect.');
-  const { error } = await db().auth.admin.updateUserById(m.id, { password: next });
+  const { error } = await db().auth.admin.updateUserById(who.id, { password: next });
   if (error) return fail(error.message);
-  await audit(m, 'password.change', 'Changed own password');
+  if (m) await audit(m, 'password.change', 'Changed own password');
+  else if (c) await auditClient(c, 'client.password', 'changed their password');
   return ok('Password updated');
 }
 
@@ -1028,4 +1046,190 @@ export async function decideCorrection(id: number, decision: 'approve' | 'reject
   await tell(owner!.id, m.id, `Your correction for ${fmtDateShort(c.date)} (${what}) was ${status === 'approved' ? 'approved' : 'declined'} by ${firstName(m.name)}.${text ? ` “${text}”` : ''}`);
   refresh();
   return ok(`${status === 'approved' ? 'Approved' : 'Declined'} ${firstName(owner!.name)}’s correction`);
+}
+
+/* ---------------- client portal ---------------- */
+// Clients follow the projects they are given and ask for new ones; the CEO and the super admin manage clients and answer.
+// Client tables come with migration 20261213000000_client_portal.sql.
+const clientText = (e: DbErr) => (e.code === 'PGRST205' || e.code === '42P01' ? 'The client portal is not set up yet. Run the latest database migration.' : e.message);
+const NAME_MAX = 80;
+
+/** The CEO or the super admin adds a client: a sign-in for /client and, optionally, the projects they can follow. */
+export async function createClientAccount(input: { name: string; company: string; username: string; password: string; projectIds?: number[] }): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can add clients.');
+  const name = str(input?.name), company = str(input?.company), username = str(input?.username).toLowerCase();
+  if (!name || name.length > NAME_MAX) return fail('Enter the contact person’s name (up to 80 characters).');
+  if (!company || company.length > NAME_MAX) return fail('Enter the company (up to 80 characters).');
+  if (!USERNAME.test(username)) return fail('Username must be 3–32 lowercase letters, numbers, dots, dashes or underscores.');
+  if (typeof input.password !== 'string' || input.password.length < 8) return fail('Password must be at least 8 characters.');
+  const ids = [...new Set((Array.isArray(input.projectIds) ? input.projectIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  const [staff, taken] = await Promise.all([
+    db().from('profiles').select('id').eq('username', username).maybeSingle(),
+    db().from('clients').select('id').eq('username', username).maybeSingle(),
+  ]);
+  if (taken.error) return fail(clientText(taken.error));
+  if (staff.data || taken.data) return fail('That username is already taken.');
+
+  const created = await db().auth.admin.createUser({ email: usernameToEmail(username), password: input.password, email_confirm: true, user_metadata: { name, company } });
+  if (created.error || !created.data.user) return fail(created.error?.message ?? 'Could not create the account.');
+  const id = created.data.user.id;
+  const { error } = await db().from('clients').insert({ id, username, name, company, created_by: m.id });
+  if (error) {
+    await db().auth.admin.deleteUser(id); // don't leave a sign-in without a client
+    return fail(clientText(error));
+  }
+  if (ids.length) {
+    const { error: e2 } = await db().from('client_projects').insert(ids.map((project_id) => ({ client_id: id, project_id })));
+    if (e2) { refresh(); return fail(`${name} was added, but their projects weren’t: ${e2.message}`); }
+  }
+  await audit(m, 'clients.create', `${name} (@${username}) for ${company}${ids.length ? ` · ${plural(ids.length, 'project')}` : ''}`);
+  refresh();
+  return ok(`${name} added`);
+}
+
+/** Rename, reset the password, deactivate (blocked at sign-in) or reactivate a client. */
+export async function updateClientAccount(id: string, patch: { name?: string; company?: string; active?: boolean; password?: string }): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can change clients.');
+  const { data, error: e } = await db().from('clients').select('id, username, name, company, active').eq('id', String(id)).maybeSingle();
+  if (e) return fail(clientText(e));
+  const c = data as ClientAccount | null;
+  if (!c) return fail('Client not found.');
+  const row: Partial<ClientAccount> = {};
+  const changes: string[] = [];
+  if (patch.name !== undefined) {
+    const name = str(patch.name);
+    if (!name || name.length > NAME_MAX) return fail('Enter the contact person’s name (up to 80 characters).');
+    if (name !== c.name) { row.name = name; changes.push(`name → ${name}`); }
+  }
+  if (patch.company !== undefined) {
+    const company = str(patch.company);
+    if (!company || company.length > NAME_MAX) return fail('Enter the company (up to 80 characters).');
+    if (company !== c.company) { row.company = company; changes.push(`company → ${company}`); }
+  }
+  if (patch.password !== undefined && (typeof patch.password !== 'string' || patch.password.length < 8)) return fail('Password must be at least 8 characters.');
+  if (patch.password !== undefined) {
+    const { error } = await db().auth.admin.updateUserById(c.id, { password: patch.password });
+    if (error) return fail(error.message);
+    changes.push('password reset');
+  }
+  if (patch.active !== undefined && !!patch.active !== c.active) {
+    // as for staff: the ban blocks sign-in and token refresh; active=false closes the portal
+    const { error } = await db().auth.admin.updateUserById(c.id, { ban_duration: patch.active ? 'none' : '876000h' });
+    if (error) return fail(error.message);
+    row.active = !!patch.active; changes.push(row.active ? 'reactivated' : 'deactivated');
+  }
+  if (Object.keys(row).length) {
+    const { error } = await db().from('clients').update(row).eq('id', c.id);
+    if (error) return fail(clientText(error));
+  }
+  if (!changes.length) return ok();
+  await audit(m, 'clients.update', `${c.name} (${c.company}): ${changes.join(', ')}`);
+  refresh();
+  return ok(row.active === false ? `${c.name} deactivated` : row.active ? `${c.name} reactivated` : changes.length === 1 && patch.password !== undefined ? `Password reset for ${c.name}` : 'Client saved');
+}
+
+/** Give a client a project to follow, or take it away. */
+export async function setClientProject(clientId: string, projectId: number, on: boolean): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can give clients projects.');
+  const [c, p] = await Promise.all([
+    db().from('clients').select('id, name, company').eq('id', String(clientId)).maybeSingle(),
+    db().from('projects').select('id, name').eq('id', Number(projectId)).maybeSingle(),
+  ]);
+  if (c.error) return fail(clientText(c.error));
+  if (p.error) return fail(dbText(p.error));
+  if (!c.data || !p.data) return fail(c.data ? 'Project not found.' : 'Client not found.');
+  const { error } = on
+    ? await db().from('client_projects').upsert({ client_id: c.data.id, project_id: p.data.id }, { onConflict: 'client_id,project_id', ignoreDuplicates: true })
+    : await db().from('client_projects').delete().eq('client_id', c.data.id).eq('project_id', p.data.id);
+  if (error) return fail(clientText(error));
+  await audit(m, 'clients.projects', `${c.data.name} (${c.data.company}) ${on ? 'can now follow' : 'no longer follows'} ${p.data.name}`);
+  refresh();
+  return ok(on ? `${c.data.company} can now follow ${p.data.name}` : `${p.data.name} taken away from ${c.data.company}`);
+}
+
+/** A client asks for a new project. At most ten wait at once. */
+export async function requestProject(input: { name: string; details: string; wantedBy?: string | null }): Promise<ActionResult> {
+  const c = await getClient();
+  if (!c) return fail('Please sign in again.');
+  const name = str(input?.name), details = str(input?.details), wantedBy = input?.wantedBy ? String(input.wantedBy) : null;
+  if (!name || name.length > NAME_MAX) return fail('Give the project a name (up to 80 characters).');
+  if (!details || details.length > 2000) return fail('Tell us what you need (up to 2,000 characters).');
+  if (wantedBy && !isDate(wantedBy)) return fail('Pick a valid date.');
+  if (wantedBy && wantedBy < (await getClock()).today) return fail('Pick a date from today on.');
+  const { count, error: e } = await db().from('client_requests').select('id', { count: 'exact', head: true }).eq('client_id', c.id).eq('status', 'waiting');
+  if (e) return fail(clientText(e));
+  if ((count ?? 0) >= 10) return fail('Ten requests are already waiting. Withdraw one, or wait for an answer.');
+  const { error } = await db().from('client_requests').insert({ client_id: c.id, name, details, wanted_by: wantedBy });
+  if (error) return fail(clientText(error));
+  await auditClient(c, 'client.request', `asked for “${name}”`);
+  refresh();
+  return ok('Request sent. We’ll get back to you here.');
+}
+
+/** A client takes back a request that is still waiting. */
+export async function withdrawRequest(id: number): Promise<ActionResult> {
+  const c = await getClient();
+  if (!c) return fail('Please sign in again.');
+  const { data, error } = await db().from('client_requests').delete().eq('id', Number(id)).eq('client_id', c.id).eq('status', 'waiting').select('name');
+  if (error) return fail(clientText(error));
+  if (!data?.length) return fail('Only a request that is still waiting can be withdrawn.');
+  await auditClient(c, 'client.withdraw', `withdrew “${data[0].name}”`);
+  refresh();
+  return ok('Request withdrawn');
+}
+
+/** The CEO or the super admin answers a request: accept it as a new client project (or one that exists), which the client
+ *  then follows, or decline it with a note the client reads. */
+export async function decideRequest(id: number, input: { decision: 'accept' | 'decline'; projectId?: number | null; name?: string; note?: string }): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can answer requests.');
+  const note = str(input?.note);
+  if (note.length > 1000) return fail('Keep the note under 1,000 characters.');
+  const { data, error: e } = await db().from('client_requests').select('id, client_id, name, status, client:clients(name, company)').eq('id', Number(id)).maybeSingle();
+  if (e) return fail(clientText(e));
+  const r = data as unknown as { id: number; client_id: string; name: string; status: ProjectRequestStatus; client: { name: string; company: string } | null } | null;
+  if (!r?.client) return fail('Request not found.');
+  if (r.status !== 'waiting') return fail('This request has already been answered.');
+  const who = `${r.client.name} (${r.client.company})`;
+  const answer = (row: Record<string, unknown>) => db().from('client_requests')
+    .update({ ...row, decided_by: m.id, decided_at: new Date().toISOString(), decision_note: note || null }).eq('id', r.id).eq('status', 'waiting').select('id');
+
+  if (input?.decision === 'decline') {
+    if (!note) return fail('Add a short note so the client knows why.');
+    const { data: done, error } = await answer({ status: 'declined' });
+    if (error) return fail(clientText(error));
+    if (!done?.length) return fail('This request has already been answered.');
+    await audit(m, 'clients.decline', `${who}: “${r.name}”. ${note}`);
+    refresh();
+    return ok('Request declined');
+  }
+  if (input?.decision !== 'accept') return fail('Choose accept or decline.');
+
+  let project: { id: number; name: string };
+  const isNew = !input.projectId;
+  if (!isNew) {
+    const { data: p, error } = await db().from('projects').select('id, name').eq('id', Number(input.projectId)).maybeSingle();
+    if (error) return fail(dbText(error));
+    if (!p) return fail('Project not found.');
+    project = p;
+  } else {
+    const name = str(input.name) || r.name;
+    if (name.length > NAME_MAX) return fail('Keep the project name under 80 characters.');
+    const { data: p, error } = await db().from('projects').insert({ name, kind: 'client', client: r.client.company, created_by: m.id }).select('id, name').single();
+    if (error) return fail(error.code === '23505' ? 'A project with that name already exists. Choose it under “Existing project”, or pick another name.' : dbText(error));
+    project = p;
+  }
+  const { data: done, error } = await answer({ status: 'accepted', project_id: project.id });
+  if (error || !done?.length) {
+    if (isNew) await db().from('projects').delete().eq('id', project.id); // someone else answered first: undo the new project
+    return fail(error ? clientText(error) : 'This request has already been answered.');
+  }
+  const { error: e2 } = await db().from('client_projects').upsert({ client_id: r.client_id, project_id: project.id }, { onConflict: 'client_id,project_id', ignoreDuplicates: true });
+  if (e2) { refresh(); return fail(`Accepted, but ${r.client.company} can’t follow the project yet: ${e2.message}`); }
+  await audit(m, 'clients.accept', `${who}: “${r.name}” → ${project.name}${isNew ? ' (new client project)' : ''}`);
+  refresh();
+  return ok(`Accepted. ${r.client.company} can now follow ${project.name}.`);
 }

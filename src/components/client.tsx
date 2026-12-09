@@ -49,7 +49,7 @@ function useRun() {
 }
 
 /* ---------------- sign in ---------------- */
-export function LoginForm({ area }: { area: 'main' | 'admin' | 'intern' }) {
+export function LoginForm({ area }: { area: 'main' | 'admin' | 'intern' | 'client' }) {
   const [state, action, pending] = useActionState(signIn.bind(null, area), null);
   const user = useRef<HTMLInputElement>(null);
   // Focus the username on desktop only: on a phone it would throw the keyboard over the screen on arrival.
@@ -189,7 +189,8 @@ export function ThemeToggle() {
 }
 
 /** The Settings tab at the foot of the sidebar (a tab in the phone bar): profile, appearance, password, sign out. */
-export function Settings({ userId, name, role, username, avatar }: { userId: string; name: string; role: string; username: string; avatar: string | null }) {
+/** `pictures`: false for a client, who has no profile picture. */
+export function Settings({ userId, name, role, username, avatar, pictures = true }: { userId: string; name: string; role: string; username: string; avatar: string | null; pictures?: boolean }) {
   const [open, setOpen] = useState(false);
   const [photo, setPhoto] = useState(false);
   useEffect(() => { setThemeColor(currentTheme()); }, []);
@@ -198,13 +199,13 @@ export function Settings({ userId, name, role, username, avatar }: { userId: str
       <button type="button" className={`side-link side-settings${open ? ' open' : ''}`} onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open} title="Settings">
         <Icon name="settings" size={20} /><span className="side-label">Settings</span><span className="side-short" aria-hidden="true">Settings</span>
       </button>
-      {open && <SettingsSheet name={name} role={role} username={username} avatar={avatar} onPhoto={() => { setOpen(false); setPhoto(true); }} onClose={() => setOpen(false)} />}
+      {open && <SettingsSheet name={name} role={role} username={username} avatar={avatar} onPhoto={pictures ? () => { setOpen(false); setPhoto(true); } : undefined} onClose={() => setOpen(false)} />}
       {photo && <AvatarEditor userId={userId} name={name} current={avatar} onClose={() => setPhoto(false)} />}
     </>
   );
 }
 
-function SettingsSheet({ name, role, username, avatar, onPhoto, onClose }: { name: string; role: string; username: string; avatar: string | null; onPhoto: () => void; onClose: () => void }) {
+function SettingsSheet({ name, role, username, avatar, onPhoto, onClose }: { name: string; role: string; username: string; avatar: string | null; onPhoto?: () => void; onClose: () => void }) {
   const [closing, close] = useModalClose(onClose);
   const [theme, setTheme] = useState<Theme>(currentTheme);
   const [pw, setPw] = useState(false);
@@ -216,9 +217,11 @@ function SettingsSheet({ name, role, username, avatar, onPhoto, onClose }: { nam
   return (
     <Modal title="Settings" onClose={close} closing={closing} className="settings">
       <section className="set-profile">
-        <button type="button" className="set-avatar" onClick={onPhoto} aria-label={avatar ? 'Change profile picture' : 'Add profile picture'}>
-          <Avatar name={name} size={64} src={avatar} /><span className="set-cam"><Icon name="camera" size={14} /></span>
-        </button>
+        {onPhoto ? (
+          <button type="button" className="set-avatar" onClick={onPhoto} aria-label={avatar ? 'Change profile picture' : 'Add profile picture'}>
+            <Avatar name={name} size={64} src={avatar} /><span className="set-cam"><Icon name="camera" size={14} /></span>
+          </button>
+        ) : <span className="set-avatar"><Avatar name={name} size={64} src={avatar} /></span>}
         <span className="set-who"><b>{name}</b><span>{role} · @{username}</span></span>
       </section>
 
@@ -237,7 +240,7 @@ function SettingsSheet({ name, role, username, avatar, onPhoto, onClose }: { nam
       <section className="set-group">
         <h3>Account</h3>
         <div className="set-rows">
-          <button type="button" className="set-row" onClick={onPhoto}><Icon name="camera" size={18} /><span>Profile picture</span><span className="set-hint">{avatar ? 'Change' : 'Add'}</span></button>
+          {onPhoto && <button type="button" className="set-row" onClick={onPhoto}><Icon name="camera" size={18} /><span>Profile picture</span><span className="set-hint">{avatar ? 'Change' : 'Add'}</span></button>}
           <button type="button" className="set-row" onClick={() => setPw(!pw)} aria-expanded={pw}><Icon name="key" size={18} /><span>Password</span><span className="set-hint">{pw ? 'Cancel' : 'Change'}</span></button>
           {pw && <PasswordForm onDone={() => setPw(false)} />}
         </div>

@@ -10,14 +10,14 @@ import { Icon } from './views';
 export type NavItem = { href: string; label: string; icon: string; short?: string; badge?: number };
 
 /** The tab a path belongs to: an exact or the longest prefix match; a person's page sits under whoever lists people. */
-export function activeTab(path: string, items: NavItem[], role: Role) {
+export function activeTab(path: string, items: NavItem[], role?: Role) {
   const hit = items.filter((n) => path === n.href || path.startsWith(n.href + '/')).sort((a, b) => b.href.length - a.href.length)[0];
   if (hit) return hit.href;
-  if (path.startsWith('/people/')) return role === 'lead' ? '/team' : role === 'superadmin' ? '/admin/people' : '/people';
+  if (role && path.startsWith('/people/')) return role === 'lead' ? '/team' : role === 'superadmin' ? '/admin/people' : '/people';
   return items[0]?.href ?? '';
 }
 
-export function SideNav({ items, role, children }: { items: NavItem[]; role: Role; children: ReactNode }) {
+export function SideNav({ items, role, children }: { items: NavItem[]; role?: Role; children: ReactNode }) {
   const active = activeTab(usePathname(), items, role);
   return (
     <nav className="side-nav" aria-label="Main">
@@ -37,7 +37,7 @@ export function SideNav({ items, role, children }: { items: NavItem[]; role: Rol
 }
 
 /** The content area: a new tab fades the old page out and the new one in; a date or filter change swaps in place. */
-export function PageSwap({ items, role, children }: { items: NavItem[]; role: Role; children: ReactNode }) {
+export function PageSwap({ items, role, children }: { items: NavItem[]; role?: Role; children: ReactNode }) {
   const active = activeTab(usePathname(), items, role);
   return (
     <ViewTransition key={active} enter="page-in" exit="page-out" default="none">

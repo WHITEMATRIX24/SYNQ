@@ -147,3 +147,28 @@ export interface SprintTarget {
   done_on: string | null;
   evidence: string | null;
 }
+
+/* ---------------- client portal ---------------- */
+/** A client's sign-in: a clients row and never a profiles row, so no staff list, report or message ever includes them. */
+export interface ClientAccount {
+  id: string;
+  username: string;
+  name: string;    // the contact person
+  company: string;
+  active: boolean;
+}
+
+export type ProjectRequestStatus = 'waiting' | 'accepted' | 'declined';
+/** A client asking for a new project. An accepted one points at the project it became. */
+export interface ProjectRequest {
+  id: number;
+  client_id: string;
+  name: string;
+  details: string;
+  wanted_by: string | null;
+  status: ProjectRequestStatus;
+  project_id: number | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  created_at: string;
+}
