@@ -1767,11 +1767,28 @@ button.tgt-tick:disabled { cursor: default; }
   display: flex; flex-direction: column; gap: 18px; padding: 26px 24px 22px; border-radius: 28px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 48px -24px rgba(0, 0, 0, 0.55);
 }
-.seg.door { display: flex; background: rgba(255, 255, 255, 0.07); border-color: transparent; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4); }
-.seg.door a { flex: 1; justify-content: center; height: 42px; font-size: var(--fs-base); }
-/* the labels ride above the sliding pill (their own snapshots), so the one it lands on never blinks out mid-slide */
-.seg.door a:first-child .seg-text { view-transition-name: door-label-team; }
-.seg.door a:last-child .seg-text { view-transition-name: door-label-intern; }
+/* Team · Intern · Client: a light pill on a sunken track. The pill is drawn by its two edges (left/right, on a 3-column
+   grid via --a), so it keeps its round ends while it travels: the leading edge runs ahead, the trailing one follows a beat
+   later and settles, which reads as a stretch toward the choice. Labels cross-fade from dim to ink as it lands. */
+.door-seg {
+  position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 4px;
+  border-radius: 999px; background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+.door-pill {
+  position: absolute; z-index: -1; top: 4px; bottom: 4px; border-radius: 999px; background: var(--ink);
+  left: calc(4px + var(--a, 0) * (100% - 8px) / 3); right: calc(4px + (2 - var(--a, 0)) * (100% - 8px) / 3);
+  box-shadow: inset 0 1px 0 #fff, 0 8px 18px -10px rgba(0, 0, 0, 0.7);
+}
+.door-seg[data-dir='right'] .door-pill { transition: right 0.36s var(--ease-out), left 0.56s cubic-bezier(0.3, 1.25, 0.45, 1) 0.04s; }
+.door-seg[data-dir='left'] .door-pill { transition: left 0.36s var(--ease-out), right 0.56s cubic-bezier(0.3, 1.25, 0.45, 1) 0.04s; }
+.door-seg a {
+  display: grid; place-items: center; height: 42px; border-radius: 999px; font-size: var(--fs-base); font-weight: 600;
+  color: var(--muted); -webkit-tap-highlight-color: transparent; transition: color 0.3s var(--ease) 0.06s;
+}
+.door-seg a.on { color: var(--on-ink); }
+@media (hover: hover) { .door-seg a:not(.on):hover { color: var(--text); } }
+.door-seg a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .door-seg .door-pill { transition-duration: 0.01ms !important; transition-delay: 0s !important; } }
 .auth-sheet .login-form { gap: 18px; margin: 0; }
 .auth-sheet .field { gap: 2px; }
 .auth-sheet .field > span:first-child { color: var(--muted); transition: color 0.2s; }

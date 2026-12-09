@@ -12,7 +12,7 @@ Next.js 16 (App Router) + Supabase (Postgres + Auth). Black & white liquid-glass
 | Team lead | `/login` | Punch in/out; log and rate each member's tasks 1–5 stars (with notes); a **To rate** queue of every unrated task from the last 14 days; a **This week** summary per member; send to-dos and notes to one member or the whole team; download the team CSV; log own work; **incentive sprint**: pick projects, set and tick off targets, submit the claim |
 | Employee | `/login` | Punch in/out; add today's tasks; see their ratings, CEO reactions and to-dos, and history |
 | Intern | `/intern` | The same portal as employees, with an Intern badge. Rated by their team lead |
-| Client | `/client` | Only the projects given to them: each project's stage (Takeover if it applies → MVP → UAT → UAT fixes → Live) with the day each was reached, percent complete, the team lead(s), what was delivered and what is planned this sprint and next. Ask for a new project and see the answer. Never sees evidence, claims, money, people or attendance |
+| Client | `/login` → **Client** | Only the projects given to them: each project's stage (Takeover if it applies → MVP → UAT → UAT fixes → Live) with the day each was reached, percent complete, the team lead(s), what was delivered and what is planned this sprint and next. Ask for a new project and see the answer. Never sees evidence, claims, money, people or attendance |
 
 ### Divisions: Tech and Business Development (BD)
 
@@ -32,7 +32,7 @@ The company's incentive claim form, built in. Every month has three sprints: **S
 
 ### Client portal
 
-The CEO and the super admin add client accounts on **Clients** (`/clients`): contact person, company, username and password, and the projects the client follows. Clients sign in at `/client`, and each door admits only its own people. What a client sees comes from the leads' sprint targets: a stage is reached on the day its first target was ticked off, and percent complete counts the stages reached. Requests a client sends wait on the Clients tab (the tab shows how many) until someone accepts one, as a new project or an existing one, or declines it with a note; the client sees the answer and can withdraw a request while it waits. Every change is in the activity log.
+The CEO and the super admin add client accounts on **Clients** (`/clients`): contact person, company, username and password, and the projects the client follows. Clients sign in from the sign-in page with the **Team · Intern · Client** switch at the top (`/login/client`), and each door admits only its own people. What a client sees comes from the leads' sprint targets: a stage is reached on the day its first target was ticked off, and percent complete counts the stages reached. Requests a client sends wait on the Clients tab (the tab shows how many) until someone accepts one, as a new project or an existing one, or declines it with a note; the client sees the answer and can withdraw a request while it waits. Every change is in the activity log.
 
 Punch times are stamped by the database (`now()`) inside the `punch()` function. Nobody can type or edit a time.
 "Today" is the company day in **Asia/Kolkata** — change `company_tz()` in the migration if you need another zone.
@@ -64,7 +64,7 @@ Open http://localhost:3000/admin, sign in as the super admin, then:
 1. **People → Add person**: add the CEO (role Admin (CEO)), then Tech and BD leads and employees — each asks which division. Share each username + password privately.
 2. **Teams**: under Tech and under Business Development, create teams, pick each lead, add employees.
 
-Everyone else signs in at http://localhost:3000/login — interns at http://localhost:3000/intern, clients at http://localhost:3000/client.
+Everyone else signs in at http://localhost:3000/login — the **Team · Intern · Client** switch at the top changes doors (http://localhost:3000/intern, http://localhost:3000/login/client).
 
 ## Running on the free Supabase plan
 

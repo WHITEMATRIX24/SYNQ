@@ -45,7 +45,7 @@ export const getClient = cache(async (): Promise<ClientAccount | null> => {
 /** Top of every client page: sends anyone who isn't a signed-in client to the client door. */
 export async function requireClient(): Promise<ClientAccount> {
   const c = await getClient();
-  if (!c) redirect('/client');
+  if (!c) redirect('/login/client');
   return c;
 }
 

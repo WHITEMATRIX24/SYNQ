@@ -52,17 +52,17 @@ function AuthFrame({ hero, children }: { hero: ReactNode; children: ReactNode })
   );
 }
 
-/** A door with one way in, no Team/Intern switch: the super admin's (/admin) and the clients' (/client). */
-export function AuthScreen({ title, sub, area = 'admin', help = 'your system owner' }: { title: string; sub: string; area?: 'admin' | 'client'; help?: string }) {
+/** The admin door: one way in, no Team/Intern/Client switch. */
+export function AuthScreen({ title, sub }: { title: string; sub: string }) {
   return (
     <AuthFrame hero={<><h1>{title}</h1><p className="muted">{sub}</p></>}>
-      <LoginForm area={area} />
-      <p className="muted sm auth-help">Forgot your password? Ask {help} to reset&nbsp;it.</p>
+      <LoginForm area="admin" />
+      <p className="muted sm auth-help">Forgot your password? Ask your system owner to reset&nbsp;it.</p>
     </AuthFrame>
   );
 }
 
-/** The Team and Intern doors, rendered once by their shared layout so switching between them never rebuilds the screen. */
+/** The Team, Intern and Client doors, rendered once by their shared layout so switching between them never rebuilds the screen. */
 export function DoorScreen() {
   return <AuthFrame hero={<DoorHero />}><DoorSheet /></AuthFrame>;
 }

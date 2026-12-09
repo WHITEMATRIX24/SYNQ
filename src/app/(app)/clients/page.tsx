@@ -25,7 +25,7 @@ export default async function ClientsPage() {
   const active = desk.clients.filter((c) => c.active).length;
   return (
     <>
-      <PageHead title="Clients" sub={`${plural(active, 'active client')} · they follow their projects at /client`} />
+      <PageHead title="Clients" sub={`${plural(active, 'active client')} · they sign in with Client on the sign-in page`} />
       <ClientsManager desk={desk} tz={tz} />
     </>
   );

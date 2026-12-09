@@ -54,22 +54,22 @@ export async function signIn(area: 'main' | 'admin' | 'intern' | 'client', _prev
   const { data, error } = await sb.auth.signInWithPassword({ email: usernameToEmail(username), password });
   if (error || !data.user) return fail(error?.status === 429 ? 'Too many attempts. Try again in a few minutes.' : 'Incorrect username or password.');
   const profile = await profileById(data.user.id);
-  // A sign-in is staff (a profile) or a client (a clients row, at /client), never both.
+  // A sign-in is staff (a profile) or a client (a clients row, on the Client door), never both.
   const client = profile ? null : await clientById(data.user.id);
   if (client || area === 'client') {
     if (client?.active && area === 'client') redirect('/client');
     await sb.auth.signOut();
     if (client && !client.active) return fail('This account has been deactivated.');
-    if (client) return fail('Clients sign in on the client page: go to /client.');
-    if (profile?.active) return fail(`This page is for clients. Sign in at ${profile.role === 'superadmin' ? '/admin' : profile.role === 'intern' ? '/intern' : '/login'}.`);
+    if (client) return fail('This is a client account: tap Client at the top to sign in.');
+    if (profile?.active) return fail(profile.role === 'superadmin' ? 'Sign in at /admin.' : profile.role === 'intern' ? 'This is an intern account: tap Intern at the top to sign in.' : 'This is a team account: tap Team at the top to sign in.');
     return fail(profile ? 'This account has been deactivated.' : 'Incorrect username or password.');
   }
-  // Each door lets in its own people: /admin the super admin, /intern interns, /login everyone else.
+  // Each door lets in its own people: /admin the super admin, /intern interns, /login everyone else (clients: /login/client).
   const door = profile?.role === 'superadmin' ? 'admin' : profile?.role === 'intern' ? 'intern' : 'main';
   if (!profile || !profile.active || door !== area) {
     await sb.auth.signOut();
-    if (profile?.active && door === 'intern') return fail('Interns sign in on the intern page: go to /intern.');
-    if (profile?.active && area === 'intern' && door === 'main') return fail('This page is for interns. Sign in at /login.');
+    if (profile?.active && door === 'intern') return fail('This is an intern account: tap Intern at the top to sign in.');
+    if (profile?.active && area === 'intern' && door === 'main') return fail('This is a team account: tap Team at the top to sign in.');
     return fail(profile && !profile.active ? 'This account has been deactivated.' : 'Incorrect username or password.');
   }
   redirect(homeFor(profile.role));
@@ -80,7 +80,7 @@ export async function signOut() {
   const c = m ? null : await getClient();
   const sb = await userClient();
   await sb.auth.signOut();
-  redirect(c ? '/client' : m?.role === 'superadmin' ? '/admin' : m?.role === 'intern' ? '/intern' : '/login'); // back to their own door
+  redirect(c ? '/login/client' : m?.role === 'superadmin' ? '/admin' : m?.role === 'intern' ? '/intern' : '/login'); // back to their own door
 }
 
 export async function changePassword(current: string, next: string): Promise<ActionResult> {
@@ -1054,7 +1054,7 @@ export async function decideCorrection(id: number, decision: 'approve' | 'reject
 const clientText = (e: DbErr) => (e.code === 'PGRST205' || e.code === '42P01' ? 'The client portal is not set up yet. Run the latest database migration.' : e.message);
 const NAME_MAX = 80;
 
-/** The CEO or the super admin adds a client: a sign-in for /client and, optionally, the projects they can follow. */
+/** The CEO or the super admin adds a client: a sign-in for the Client door and, optionally, the projects they can follow. */
 export async function createClientAccount(input: { name: string; company: string; username: string; password: string; projectIds?: number[] }): Promise<ActionResult> {
   const m = await me('admin', 'superadmin');
   if (!m) return fail('Only the CEO or the super admin can add clients.');

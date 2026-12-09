@@ -1,5 +1,5 @@
 'use client';
-// The Clients tab (CEO and super admin): client sign-ins for /client, the projects each client follows, and their requests.
+// The Clients tab (CEO and super admin): client sign-ins (the Client door on the sign-in page), the projects each client follows, and their requests.
 import { useMemo, useState } from 'react';
 import { createClientAccount, decideRequest, setClientProject, updateClientAccount } from '@/app/actions';
 import type { ClientsDesk } from '@/lib/data';
@@ -57,7 +57,7 @@ export function ClientsManager({ desk, tz }: { desk: ClientsDesk; tz: string }) 
             </table>
           </div>
         ) : <p className="empty">{desk.clients.length ? (filter ? 'Nobody matches.' : show === 'off' ? 'No deactivated clients.' : 'No active clients.')
-          : 'No clients yet. Add one, give them their projects, and share the sign-in: they follow progress at /client.'}</p>}
+          : 'No clients yet. Add one, give them their projects, and share the sign-in: they tap Client on the sign-in page.'}</p>}
       </section>
 
       {desk.answered.length > 0 && (
@@ -183,7 +183,7 @@ function AddClient({ projects, onClose }: { projects: Project[]; onClose: () => 
       <form className="stack-form" onSubmit={(e) => { e.preventDefault(); run(() => createClientAccount({ ...f, projectIds: picked }), (r) => r.ok && close()); }}>
         <label className="field"><span>Contact person</span><input value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={80} required autoFocus /></label>
         <label className="field"><span>Company</span><input value={f.company} onChange={(e) => set('company', e.target.value)} maxLength={80} required /></label>
-        <label className="field"><span>Username (they sign in at /client)</span>
+        <label className="field"><span>Username (they sign in with Client on the sign-in page)</span>
           <input value={f.username} onChange={(e) => { setTouched(true); set('username', e.target.value.toLowerCase()); }} pattern="[a-z0-9._\-]{3,32}"
             title="3–32 lowercase letters, numbers, dots, dashes or underscores" required spellCheck={false} autoCapitalize="none" />
         </label>
