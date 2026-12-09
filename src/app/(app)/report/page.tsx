@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
 import { companyOverview, tasksFor } from '@/lib/data';
-import { DIVISIONS, avgRating, divisionName, dur, fmtDateLong, fmtStamp, fmtTimeExact, isDate, isDivision, leaveLabel, personLabel, plural, workedMs } from '@/lib/format';
+import { DIVISIONS, avgRating, isLive, divisionName, dur, fmtDateLong, fmtStamp, fmtTimeExact, isDate, isDivision, leaveLabel, personLabel, plural, workedMs } from '@/lib/format';
 import type { Division, Task } from '@/lib/types';
 import { CeoReact, PrintButton } from '@/components/client';
 import { Avatar, DivisionBadge, Icon, PageHead, Segmented, Stars, Stat, rating, withQuery } from '@/components/views';
@@ -29,7 +29,7 @@ export default async function ReportPage({ searchParams }: PageProps<'/report'>)
   const person = (p: Row, lead = false) => {
     const a = p.attendance;
     const mine = tasksOf(p.id);
-    const missed = a && !a.punch_out && (date < today || now - Date.parse(a.punch_in) > 16 * 36e5);
+    const missed = a && !a.punch_out && !isLive(a, now);
     return (
       <tr key={p.id} className={!a ? (p.leave || ov.holiday ? 'off' : 'absent') : undefined}>
         <td>

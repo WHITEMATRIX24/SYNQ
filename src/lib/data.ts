@@ -1,7 +1,7 @@
 import 'server-only';
 import { cache } from 'react';
 import { adminClient } from './supabase';
-import { BACKDATE, addDays, addedByHand, leaveOn, projectStages, sprintAfter, sprintBefore, sprintOf, workedMs } from './format';
+import { BACKDATE, addDays, isLive, addedByHand, leaveOn, projectStages, sprintAfter, sprintBefore, sprintOf, workedMs } from './format';
 import type { Attendance, ClientAccount, Correction, DayKind, Division, Holiday, LeaveRequest, Message, Milestone, Profile, Project, ProjectKind, ProjectRequest, Sprint, SprintTarget, Task, Team } from './types';
 
 const db = () => adminClient();
@@ -68,7 +68,7 @@ export async function attendanceFor(userIds: string[] | null, from: string, to: 
 export const currentAttendance = cache(async (userId: string, today: string): Promise<Attendance | null> => {
   const rows = await attendanceFor([userId], addDays(today, -1), today);
   return rows.find((r) => r.date === today)
-    ?? rows.find((r) => !r.punch_out && Date.now() - Date.parse(r.punch_in) < 16 * 36e5)
+    ?? rows.find((r) => isLive(r)) // yesterday's shift still running past midnight (a lead's second one counts from its own start)
     ?? null;
 });
 /** The latest day in the week before today whose punch was never closed, leaving out the one still open now (`currentId`). */

@@ -32,11 +32,17 @@ export const aboutHours = (ms: number) => {
   return `about ${r} hour${r === 1 ? '' : 's'}`;
 };
 /** Hours worked for a punch; open punches count up to now unless they are stale (forgotten punch-out). */
+/** The longest a shift can run, the same limit punch() in the database uses to close one after midnight. */
+export const SHIFT_MAX = 16 * 36e5;
+/** Still at work: the open shift (a lead's second one if they came back) began under 16 h ago, so it may run past
+ *  midnight into the next date. Older and still open, it's a missed punch-out. */
+export const isLive = (a: { punch_in: string; punch_out: string | null; in_2?: string | null }, now = Date.now()) =>
+  !a.punch_out && now - Date.parse(a.in_2 ?? a.punch_in) < SHIFT_MAX;
 export const workedMs = (a: { punch_in: string; punch_out: string | null; in_2?: string | null; out_1?: string | null } | null | undefined, now = Date.now()) => {
   if (!a) return 0;
   const gap = a.in_2 && a.out_1 ? Date.parse(a.in_2) - Date.parse(a.out_1) : 0; // a lead's break between two shifts
   if (a.punch_out) return Date.parse(a.punch_out) - Date.parse(a.punch_in) - gap;
-  if (now - Date.parse(a.in_2 ?? a.punch_in) > 16 * 36e5) return 0;
+  if (!isLive(a, now)) return 0;
   return now - Date.parse(a.punch_in) - gap;
 };
 

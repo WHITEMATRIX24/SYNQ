@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { Fragment, ViewTransition, type ReactNode } from 'react';
 import { NavLink } from './nav-link';
-import { aboutHours, addDays, divisionShort, firstName, fmtDateCaps, fmtDateLong, fmtDateShort, fmtTime, initials, kindLabel, leaveShort, minutesOfDay, personLabel } from '@/lib/format';
+import { aboutHours, addDays, divisionShort, firstName, fmtDateCaps, fmtDateLong, fmtDateShort, fmtTime, initials, kindLabel, leaveShort, minutesOfDay, personLabel, SHIFT_MAX } from '@/lib/format';
 import type { Attendance, Division, LeaveKind, ProjectKind, Role } from '@/lib/types';
 
 const PATHS: Record<string, ReactNode> = {
@@ -258,10 +258,11 @@ export function Timeline({ rows, tz, isToday, holiday, wfhDay }: { rows: Timelin
   const now = Date.now();
   const present = rows.filter((r) => r.attendance);
   const firsts = present.map((r) => firstName(r.name).toLowerCase());
-  /** One shift on the axis, in minutes of the day. A missing out is "now", or stale (forgotten) on a past day or after 16h. */
+  /** One shift on the axis, in minutes of the day. A missing out is "now" (even on yesterday's axis, for a shift that
+   *  runs past midnight), or stale (forgotten) once it started 16 h ago. */
   const shift = (inIso: string, outIso: string | null) => {
     const start = minutesOfDay(inIso, tz);
-    const stale = !outIso && (!isToday || now - Date.parse(inIso) > 16 * 36e5);
+    const stale = !outIso && now - Date.parse(inIso) >= SHIFT_MAX;
     const endIso = outIso ?? (stale ? null : new Date(now).toISOString());
     let end = endIso ? minutesOfDay(endIso, tz) : start + 30;
     if (end < start) end = 24 * 60; // crosses midnight

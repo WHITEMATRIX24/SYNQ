@@ -7,7 +7,7 @@ import { getClient, getClock, getMe, homeFor } from '@/lib/session';
 import { clientById, leadTeam, profileById, teamById } from '@/lib/data';
 import {
   BACKDATE, MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, addDays, addedByHand, daysBetween, divisionShort, firstName, fmtDateShort, fmtSpan, fmtTime, inr, isDate,
-  isDivision, isLeaveKind, isMemberRole, isTime, isWorkerRole, kindLabel, leaveLabel, plural, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
+  SHIFT_MAX, isDivision, isLeaveKind, isMemberRole, isTime, isWorkerRole, kindLabel, leaveLabel, plural, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
 } from '@/lib/format';
 import { usernameToEmail } from '@/lib/env';
 import type { ActionResult, ClientAccount, DayKind, Division, LeaveKind, Milestone, Profile, Project, ProjectKind, ProjectRequestStatus, RequestStatus, Role, SprintStatus, TraineeKpi } from '@/lib/types';
@@ -949,7 +949,6 @@ type AttRow = { id: number; date: string; punch_in: string; punch_out: string | 
 /** The shift a correction would close on a day's record, or null when nothing is open. */
 const openShift = (a: AttRow) =>
   !a.punch_out ? { col: 'punch_out' as const, start: a.punch_in } : a.punch_in_2 && !a.punch_out_2 ? { col: 'punch_out_2' as const, start: a.punch_in_2 } : null;
-const SHIFT_MAX = 16 * 36e5;
 /** A clock time on `date`, or the next morning when it is earlier than `after` (a shift that ran past midnight). */
 const timeAfter = (date: string, time: string, tz: string, after: string) => {
   const t = zonedIso(date, time, tz);
@@ -971,7 +970,7 @@ export async function requestCorrection(input: { date: string; in?: string; out:
   if (a) {
     const open = openShift(a as AttRow);
     if (!open) return fail(`${fmtDateShort(date)} already has a punch-out. Only a missed punch-out can be corrected.`);
-    if (Date.now() - Date.parse(open.start) < SHIFT_MAX && date === today) return fail('You are still punched in. Use Punch out at the top.');
+    if (Date.now() - Date.parse(open.start) < SHIFT_MAX) return fail('You are still punched in. Use Punch out at the top.'); // even past midnight
     wantOut = timeAfter(date, input.out, tz, open.start);
     if (Date.parse(wantOut) - Date.parse(open.start) > SHIFT_MAX) return fail('A shift can be at most 16 hours.');
     label = `punch-out at ${fmtTime(wantOut, tz)} on ${fmtDateShort(date)}`;

@@ -2,7 +2,7 @@
 import type { LeaveDesk } from '@/lib/data';
 import {
   BACKDATE, LEAVE_ICON as KIND_ICON, addDays, addedByHand, dayRuns, dur, fmtDateShort, fmtSpan, fmtStamp, fmtTime, firstName, isWorkerRole, leaveDays, leaveLabel, leaveOn, leaveShort,
-  monthYear, plural, statusLabel, workedMs,
+  isLive, monthYear, plural, statusLabel, workedMs,
 } from '@/lib/format';
 import type { LeaveKind, Profile, RequestStatus } from '@/lib/types';
 import { CancelRequest, Decide, FixForm, HolidayList, HolidayManager, LeaveForm, WfhForPeople, type OpenDay } from './leave-ui';
@@ -24,7 +24,7 @@ export function LeaveView({ desk, me, today, tz, month, fix, approver }: { desk:
   // eslint-disable-next-line react-hooks/purity -- server component, rendered once per request
   const now = Date.now();
   const open: OpenDay[] = desk.recent
-    .filter((a) => !a.punch_out && !asked.has(a.date) && (a.date < today || now - Date.parse(a.in_2 ?? a.punch_in) > 16 * 36e5))
+    .filter((a) => !a.punch_out && !asked.has(a.date) && !isLive(a, now))
     .map((a) => ({ date: a.date, start: a.in_2 ?? a.punch_in, second: !!a.in_2 })).reverse();
   const closed = desk.recent.filter((a) => a.punch_out).map((a) => a.date);
   const upcoming = desk.holidays.filter((h) => h.day >= today);

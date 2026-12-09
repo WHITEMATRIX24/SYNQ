@@ -1,7 +1,7 @@
 // Company dashboard shared by the CEO (/dashboard) and the super admin (/admin), laid out like the reference.
 import Link from 'next/link';
 import type { Overview } from '@/lib/data';
-import { divisionName, divisionShort, fmtDateShort, firstName, plural } from '@/lib/format';
+import { divisionName, isLive, divisionShort, fmtDateShort, firstName, plural } from '@/lib/format';
 import type { Profile } from '@/lib/types';
 import { Avatar, AvatarStack, Bars, DivisionBadge, Icon, PageHead, Progress, RoleChip, RoleGuide, Segmented, Sparkline, Stars, Stat, Timeline, rating, withQuery } from './views';
 
@@ -14,8 +14,7 @@ export function OverviewView({ ov, today, tz, basePath, title, viewer, pending =
   // approved leave, a half day or WFH is not absence, and nobody is absent on a holiday
   const absent = ov.holiday ? [] : ov.everyone.filter((p) => !p.attendance && !p.leave);
   const away = ov.everyone.filter((p) => !p.attendance && p.leave);
-  // eslint-disable-next-line react-hooks/purity -- server component, rendered once per request
-  const noPunchOut = ov.everyone.filter((p) => p.attendance && !p.attendance.punch_out && (!isToday || Date.now() - Date.parse(p.attendance.punch_in) > 16 * 36e5));
+  const noPunchOut = ov.everyone.filter((p) => p.attendance && !p.attendance.punch_out && !isLive(p.attendance));
   const unratedToday = ov.everyone.filter((p) => (p.role === 'employee' || p.role === 'intern') && p.tasks > p.rated);
   const attention = [
     pending && { icon: 'calendar', text: `${plural(pending, 'request')} waiting for approval`, sub: 'Leave and punch fixes', href: '/leave#approvals' },
