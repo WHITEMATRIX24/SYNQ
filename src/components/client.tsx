@@ -144,7 +144,7 @@ function switchTheme(next: Theme, x: number, y: number) {
   const apply = () => {
     root.dataset.theme = next;
     setThemeColor(next);
-    try { next === 'dark' ? localStorage.setItem('synq-theme', 'dark') : localStorage.removeItem('synq-theme'); } catch {}
+    try { if (next === 'dark') localStorage.setItem('synq-theme', 'dark'); else localStorage.removeItem('synq-theme'); } catch {}
   };
   if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return apply();
   const feather = 120;
