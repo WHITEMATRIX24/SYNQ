@@ -26,7 +26,7 @@ const themeScript = `var d=document.documentElement;d.dataset.splash='on';try{if
 // Static itself, so "/" (the app's start page) can be served from the CDN; every other page is dynamic via its sign-in check.
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
-    <html lang="en" className={font.variable} data-theme="light" suppressHydrationWarning>
+    <html lang="en" className={font.variable} data-theme="light" data-scroll-behavior="smooth" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
       <body>
         <BrandDefs />
