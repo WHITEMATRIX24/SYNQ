@@ -1,6 +1,6 @@
 // Pure helpers shared by server and client components. Every time is formatted in the company timezone
 // passed in, so server and browser render identical text.
-import type { DayKind, Division, Holiday, LeaveKind, Milestone, ProjectKind, RequestStatus, Role, SprintStatus, Task, TraineeKpi } from './types';
+import type { DayKind, DealStage, Division, Holiday, LeaveKind, Milestone, ModuleStatus, ProjectKind, RequestStatus, Role, SprintStatus, Task, TouchKind, TraineeKpi } from './types';
 
 export const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 export const isDate = (s: unknown): s is string =>
@@ -170,6 +170,29 @@ export const milestoneLabel = (m: Milestone) => ({
 })[m];
 export const TRAINEE_KPIS: TraineeKpi[] = ['yes', 'exception', 'no'];
 export const traineeLabel = (t: TraineeKpi) => ({ yes: 'Yes, a trainee joined', exception: 'No, exception requested', no: 'No trainee' })[t];
+
+/* ---------------- business development ---------------- */
+export const DEAL_STAGES: DealStage[] = ['lead', 'contacted', 'meeting', 'proposal', 'negotiation', 'won', 'lost'];
+export const OPEN_STAGES: DealStage[] = ['lead', 'contacted', 'meeting', 'proposal', 'negotiation'];
+export const isDealStage = (s: unknown): s is DealStage => DEAL_STAGES.includes(s as DealStage);
+export const isOpenStage = (s: DealStage) => s !== 'won' && s !== 'lost';
+export const dealStageLabel = (s: DealStage) =>
+  ({ lead: 'Lead', contacted: 'Contacted', meeting: 'Meeting', proposal: 'Proposal', negotiation: 'Negotiation', won: 'Won', lost: 'Lost' })[s];
+export const TOUCH_KINDS: TouchKind[] = ['call', 'email', 'meeting', 'note'];
+export const isTouchKind = (k: unknown): k is TouchKind => TOUCH_KINDS.includes(k as TouchKind);
+export const touchLabel = (k: TouchKind) => ({ call: 'Call', email: 'Email', meeting: 'Meeting', note: 'Note' })[k];
+/** ₹12.5L, ₹3.2Cr, ₹85K: pipeline totals at a glance. */
+export const inrShort = (n: number) =>
+  n >= 1e7 ? `₹${+(n / 1e7).toFixed(1)}Cr` : n >= 1e5 ? `₹${+(n / 1e5).toFixed(1)}L` : n >= 1e3 ? `₹${+(n / 1e3).toFixed(1)}K` : `₹${n}`;
+/** Business Development staff: the people the pipeline is for. */
+export const isBd = (p: { role: Role; division: Division | null }) => p.division === 'bd' && (p.role === 'lead' || p.role === 'employee' || p.role === 'intern');
+
+/* ---------------- project modules ---------------- */
+export const MODULE_STATUSES: ModuleStatus[] = ['planned', 'building', 'testing', 'done', 'on_hold'];
+export const isModuleStatus = (s: unknown): s is ModuleStatus => MODULE_STATUSES.includes(s as ModuleStatus);
+export const moduleLabel = (s: ModuleStatus) => ({ planned: 'Planned', building: 'In progress', testing: 'Testing', done: 'Done', on_hold: 'On hold' })[s];
+/** A project's progress across its modules: the average of each module's progress, rounded. */
+export const modulesPercent = (mods: { progress: number }[]) => (mods.length ? Math.round(mods.reduce((n, m) => n + m.progress, 0) / mods.length) : 0);
 
 /* ---------------- client portal ---------------- */
 /** The stages a client follows, in order. Takeover appears only for a project taken over from someone else. */

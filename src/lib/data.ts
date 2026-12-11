@@ -2,7 +2,7 @@ import 'server-only';
 import { cache } from 'react';
 import { adminClient } from './supabase';
 import { BACKDATE, addDays, isLive, addedByHand, leaveOn, projectStages, sprintAfter, sprintBefore, sprintOf, workedMs } from './format';
-import type { Attendance, ClientAccount, Correction, DayKind, Division, Holiday, LeaveRequest, Message, Milestone, Profile, Project, ProjectKind, ProjectRequest, Sprint, SprintTarget, Task, Team } from './types';
+import type { Attendance, ClientAccount, Correction, DayKind, Deal, Division, Holiday, LeaveRequest, Message, Milestone, Profile, Project, ProjectKind, ProjectModule, ProjectRequest, Sprint, SprintTarget, Task, Team, TouchKind } from './types';
 
 const db = () => adminClient();
 type DbError = { message: string; code?: string };
@@ -524,6 +524,86 @@ export const pendingFor = cache(async (viewer: Profile) => {
   return a + b;
 });
 
+/* ---------------- project modules ---------------- */
+// Modules, the team and the client conversation of each project. Until migration 20261214000000_project_modules.sql runs
+// these come back empty, so the portal and the sprint pages keep working.
+type Someone = { id: string; name: string; avatar_url: string | null; active: boolean };
+type ModuleRow = ProjectModule & { owner: Someone | null };
+type MemberRow = { project_id: number; role: string; person: Someone | null };
+type NoteRow = { id: number; project_id: number; body: string; created_at: string; author_id: string | null; client_id: string | null;
+  author: { name: string; avatar_url: string | null } | null; client: { name: string; company: string } | null };
+
+/** Rows from a table that may not exist yet: null before its migration. */
+async function soft<T>(load: () => Promise<T[]>): Promise<T[] | null> {
+  try { return await load(); } catch (e) { if (e instanceof NotSetUp) return null; throw e; }
+}
+async function projectParts(ids: number[]) {
+  if (!ids.length) return { ready: true, modules: [] as ModuleRow[], members: [] as MemberRow[], notes: [] as NoteRow[] };
+  const [modules, members, notes] = await Promise.all([
+    soft(() => all<ModuleRow>((a, b) => db().from('project_modules')
+      .select('id, project_id, name, details, status, progress, owner_id, due_on, updated_at, owner:profiles!project_modules_owner_id_fkey(id, name, avatar_url, active)')
+      .in('project_id', ids).order('id').range(a, b) as unknown as Res<ModuleRow>)),
+    soft(() => all<MemberRow>((a, b) => db().from('project_members').select('project_id, role, person:profiles!project_members_user_id_fkey(id, name, avatar_url, active)')
+      .in('project_id', ids).order('id').range(a, b) as unknown as Res<MemberRow>)),
+    soft(() => all<NoteRow>((a, b) => db().from('project_notes')
+      .select('id, project_id, body, created_at, author_id, client_id, author:profiles!project_notes_author_id_fkey(name, avatar_url), client:clients(name, company)')
+      .in('project_id', ids).order('created_at').order('id').range(a, b) as unknown as Res<NoteRow>)),
+  ]);
+  return { ready: modules !== null, modules: modules ?? [], members: members ?? [], notes: notes ?? [] };
+}
+type Parts = Awaited<ReturnType<typeof projectParts>>;
+export type TeamMember = { id: string; name: string; avatar_url: string | null; role: string; lead: boolean; owns: string[] };
+export type ModuleView = Omit<ProjectModule, 'project_id' | 'owner_id'> & { owner: { id: string; name: string; avatar_url: string | null } | null };
+export type NoteView = { id: number; body: string; created_at: string; who: string; avatar: string | null; fromClient: boolean; mine: boolean };
+
+/** One project's modules, team (leads first, then members, each with the modules they are in charge of) and conversation.
+ *  `me` marks the viewer's own notes. People who were deactivated drop out; a module they ran shows nobody in charge. */
+function partsOf(projectId: number, parts: Parts, leads: Omit<Someone, 'active'>[], me: string) {
+  const modules: ModuleView[] = parts.modules.filter((m) => m.project_id === projectId).map(({ id, name, details, status, progress, due_on, updated_at, owner }) =>
+    ({ id, name, details, status, progress, due_on, updated_at, owner: owner?.active ? { id: owner.id, name: owner.name, avatar_url: owner.avatar_url } : null }));
+  const team = new Map<string, TeamMember>(leads.map((l) => [l.id, { id: l.id, name: l.name, avatar_url: l.avatar_url, role: 'Team lead', lead: true, owns: [] }]));
+  for (const { person, role } of parts.members.filter((m) => m.project_id === projectId && m.person?.active)) {
+    const lead = team.get(person!.id);
+    team.set(person!.id, { id: person!.id, name: person!.name, avatar_url: person!.avatar_url, role: lead ? `Team lead · ${role}` : role, lead: !!lead, owns: [] });
+  }
+  for (const m of modules) {
+    if (!m.owner) continue;
+    if (!team.has(m.owner.id)) team.set(m.owner.id, { ...m.owner, role: '', lead: false, owns: [] });
+    team.get(m.owner.id)!.owns.push(m.name);
+  }
+  const notes: NoteView[] = parts.notes.filter((n) => n.project_id === projectId).map((n) => ({
+    id: n.id, body: n.body, created_at: n.created_at, fromClient: !!n.client_id,
+    who: n.author?.name ?? (n.client ? `${n.client.name} · ${n.client.company}` : 'Removed person'), avatar: n.author?.avatar_url ?? null,
+    mine: n.author_id === me || n.client_id === me,
+  }));
+  return { modules, team: [...team.values()], notes };
+}
+
+/** The staff page of one project: its modules, team and client conversation, who may change them, and the people to pick from.
+ *  Null when the project doesn't exist or this viewer is neither the CEO, the super admin nor a lead on it. */
+export const projectDesk = cache((projectId: number, viewer: Profile) => ready(async () => {
+  const [project, leadRows, follows, people] = await Promise.all([
+    one<Project>(db().from('projects').select('id, name, kind, client, archived, created_by').eq('id', projectId).maybeSingle()),
+    all<LeadLink>((a, b) => db().from('lead_projects').select('project_id, lead:profiles!lead_projects_lead_id_fkey(id, name, avatar_url, active)')
+      .eq('project_id', projectId).order('id').range(a, b) as unknown as Res<LeadLink>),
+    soft(() => all<{ client: { name: string; company: string; active: boolean } | null }>((a, b) => db().from('client_projects').select('client:clients(name, company, active)')
+      .eq('project_id', projectId).order('id').range(a, b) as unknown as Res<{ client: { name: string; company: string; active: boolean } | null }>)),
+    all<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url'>>((a, b) => db().from('profiles').select('id, name, role, avatar_url').eq('active', true).neq('role', 'superadmin')
+      .order('name').range(a, b) as unknown as Res<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url'>>),
+  ]);
+  const leads = leadRows.filter((l) => l.lead?.active).map((l) => l.lead!);
+  const boss = viewer.role === 'admin' || viewer.role === 'superadmin';
+  if (!project || (!boss && !leads.some((l) => l.id === viewer.id))) return null;
+  const parts = await projectParts([projectId]);
+  return {
+    project, leads, ready: parts.ready, ...partsOf(projectId, parts, leads, viewer.id),
+    members: parts.members.filter((m) => m.person?.active).map((m) => ({ id: m.person!.id, role: m.role })),
+    clients: (follows ?? []).flatMap((f) => (f.client?.active ? [`${f.client.name} (${f.client.company})`] : [])),
+    people,
+  };
+}));
+export type ProjectDesk = NonNullable<Awaited<ReturnType<typeof projectDesk>>>;
+
 /* ---------------- client portal ---------------- */
 // Until migration 20261213000000_client_portal.sql runs there are no client tables: nobody is a client, and the Clients tab
 // asks for the migration.
@@ -539,7 +619,7 @@ export const clientById = cache(async (id: string): Promise<ClientAccount | null
 });
 
 type PortalTarget = Pick<SprintTarget, 'id' | 'project_id' | 'milestone' | 'title' | 'done_on'> & { sprint: { starts_on: string } | null };
-type LeadLink = { project_id: number; lead: { name: string; avatar_url: string | null; active: boolean } | null };
+type LeadLink = { project_id: number; lead: { id: string; name: string; avatar_url: string | null; active: boolean } | null };
 export type PlannedItem = { id: number; title: string; milestone: Milestone };
 
 /** What a client sees of the projects given to them, read from the leads' sprint targets: the stages and progress, the
@@ -552,11 +632,12 @@ export const clientPortal = cache((clientId: string, today: string) => ready(asy
   const ids = links.map((l) => l.project_id);
   const [projects, leads, targets] = ids.length ? await Promise.all([
     all<Project>((a, b) => db().from('projects').select('id, name, kind, client, archived, created_by').in('id', ids).order('name').range(a, b) as unknown as Res<Project>),
-    all<LeadLink>((a, b) => db().from('lead_projects').select('project_id, lead:profiles!lead_projects_lead_id_fkey(name, avatar_url, active)')
+    all<LeadLink>((a, b) => db().from('lead_projects').select('project_id, lead:profiles!lead_projects_lead_id_fkey(id, name, avatar_url, active)')
       .in('project_id', ids).order('id').range(a, b) as unknown as Res<LeadLink>),
     all<PortalTarget>((a, b) => db().from('sprint_targets').select('id, project_id, milestone, title, done_on, sprint:sprints(starts_on)')
       .in('project_id', ids).order('id').range(a, b) as unknown as Res<PortalTarget>),
   ]) : [[], [], []];
+  const parts = await projectParts(ids);
   const now = sprintOf(today).start, next = sprintAfter(now);
   return {
     sprints: { now, next },
@@ -565,10 +646,12 @@ export const clientPortal = cache((clientId: string, today: string) => ready(asy
       // a target two leads both set (or one carried into the next sprint) is listed once
       const planned = (start: string) => [...new Map(mine.filter((t) => !t.done_on && t.sprint?.starts_on === start)
         .map((t): [string, PlannedItem] => [`${t.milestone}:${t.title.trim().toLowerCase()}`, { id: t.id, title: t.title, milestone: t.milestone }])).values()];
+      const myLeads = leads.filter((l) => l.project_id === p.id && l.lead?.active).map((l) => l.lead!);
       return {
         id: p.id, name: p.name, archived: p.archived,
         stages: projectStages(mine),
-        leads: leads.filter((l) => l.project_id === p.id && l.lead?.active).map((l) => ({ name: l.lead!.name, avatar_url: l.lead!.avatar_url })),
+        leads: myLeads.map((l) => ({ name: l.name, avatar_url: l.avatar_url })),
+        ...partsOf(p.id, parts, myLeads, clientId),
         delivered: mine.filter((t) => t.done_on).map((t) => ({ id: t.id, title: t.title, milestone: t.milestone, done_on: t.done_on as string }))
           .sort((a, b) => b.done_on.localeCompare(a.done_on) || b.id - a.id),
         planned: { now: planned(now), next: planned(next) },
@@ -612,3 +695,95 @@ export const waitingRequests = cache(async () => {
   if (error) throw new Error(error.message);
   return count ?? 0;
 });
+
+/* ---------------- my modules ---------------- */
+export type MyModule = ModuleView & { project: { id: number; name: string } };
+/** The modules someone is in charge of and hasn't finished, soonest due first. [] before migration 20261214000000. */
+export const myModules = cache(async (userId: string): Promise<MyModule[]> => {
+  type Row = ProjectModule & { project: { id: number; name: string; archived: boolean } | null };
+  const rows = await soft(() => all<Row>((a, b) => db().from('project_modules')
+    .select('id, project_id, name, details, status, progress, owner_id, due_on, updated_at, project:projects(id, name, archived)')
+    .eq('owner_id', userId).neq('status', 'done').order('id').range(a, b) as unknown as Res<Row>));
+  return (rows ?? []).filter((r) => r.project && !r.project.archived)
+    .map(({ id, name, details, status, progress, due_on, updated_at, project }) => ({ id, name, details, status, progress, due_on, updated_at, owner: null, project: { id: project!.id, name: project!.name } }))
+    .sort((a, b) => (a.due_on ?? '9999').localeCompare(b.due_on ?? '9999') || a.id - b.id);
+});
+
+/* ---------------- business development ---------------- */
+// Until migration 20261215000000_bd_pipeline.sql runs, the pipeline loader is null and the summaries are empty.
+const DEAL_COLS = 'id, company, contact, need, stage, value, owner_id, next_step, follow_up_on, lost_reason, closed_on, project_id, created_by, updated_at';
+type DealRow = Deal & { owner: { name: string; avatar_url: string | null } | null };
+type TouchRow = { id: number; deal_id: number; kind: TouchKind; body: string; created_at: string; author: { name: string } | null };
+export type TouchView = { id: number; kind: TouchKind; body: string; created_at: string; who: string };
+export type DealView = Deal & { owner_name: string | null; owner_avatar: string | null; touches: TouchView[] };
+const toDeal = ({ owner, ...d }: DealRow, touches: TouchView[] = []): DealView => ({ ...d, owner_name: owner?.name ?? null, owner_avatar: owner?.avatar_url ?? null, touches });
+const dealsQuery = () => db().from('bd_deals').select(`${DEAL_COLS}, owner:profiles!bd_deals_owner_id_fkey(name, avatar_url)`);
+
+/** The pipeline: every open deal, and those won or lost in the last 90 days, each with its log; the BD people to assign;
+ *  and the numbers: open value, won this month, win rate over 90 days and follow-ups due. */
+export const pipeline = cache((today: string) => ready(async () => {
+  const since = addDays(today, -90), monthStart = today.slice(0, 8) + '01';
+  const [open, closed, people] = await Promise.all([
+    all<DealRow>((a, b) => dealsQuery().not('stage', 'in', '(won,lost)').order('follow_up_on', { nullsFirst: false }).order('id').range(a, b) as unknown as Res<DealRow>),
+    all<DealRow>((a, b) => dealsQuery().in('stage', ['won', 'lost']).gte('closed_on', since).order('closed_on', { ascending: false }).range(a, b) as unknown as Res<DealRow>),
+    all<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url'>>((a, b) => db().from('profiles').select('id, name, role, avatar_url').eq('active', true).eq('division', 'bd')
+      .in('role', ['lead', 'employee', 'intern']).order('name').range(a, b) as unknown as Res<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url'>>),
+  ]);
+  const ids = [...open, ...closed].map((d) => d.id);
+  const touches = ids.length ? await all<TouchRow>((a, b) => db().from('bd_touches').select('id, deal_id, kind, body, created_at, author:profiles!bd_touches_author_id_fkey(name)')
+    .in('deal_id', ids).order('created_at', { ascending: false }).range(a, b) as unknown as Res<TouchRow>) : [];
+  const logOf = (id: number) => touches.filter((t) => t.deal_id === id).map((t) => ({ id: t.id, kind: t.kind, body: t.body, created_at: t.created_at, who: t.author?.name ?? 'Removed person' }));
+  const won = closed.filter((d) => d.stage === 'won'), lost = closed.filter((d) => d.stage === 'lost');
+  const wonMonth = won.filter((d) => d.closed_on! >= monthStart);
+  return {
+    deals: [...open, ...closed].map((d) => toDeal(d, logOf(d.id))),
+    people,
+    stats: {
+      openValue: open.reduce((n, d) => n + (d.value ?? 0), 0), openCount: open.length,
+      wonValue: wonMonth.reduce((n, d) => n + (d.value ?? 0), 0), wonCount: wonMonth.length,
+      winRate: won.length + lost.length ? Math.round((won.length / (won.length + lost.length)) * 100) : null,
+      due: open.filter((d) => d.follow_up_on && d.follow_up_on <= today).length,
+    },
+  };
+}));
+export type Pipeline = NonNullable<Awaited<ReturnType<typeof pipeline>>>;
+
+/** Open deals whose follow-up is due within two days (or overdue), for these owners or everyone (null). */
+export const followUps = cache(async (ownerIds: string[] | null, today: string): Promise<DealView[]> => {
+  if (ownerIds && !ownerIds.length) return [];
+  const rows = await soft(() => all<DealRow>((a, b) => {
+    let q = dealsQuery().not('stage', 'in', '(won,lost)').lte('follow_up_on', addDays(today, 2));
+    if (ownerIds) q = q.in('owner_id', ownerIds);
+    return q.order('follow_up_on').order('id').range(a, b) as unknown as Res<DealRow>;
+  }));
+  return (rows ?? []).map((d) => toDeal(d));
+});
+
+/** The management row on the dashboards: the pipeline (null before its migration) and delivery across client projects. */
+export const bizSummary = cache(async (today: string) => {
+  const monthStart = today.slice(0, 8) + '01';
+  type ModRow = { id: number; name: string; status: string; due_on: string | null; project: { id: number; name: string; archived: boolean } | null };
+  const [deals, mods] = await Promise.all([
+    soft(() => all<Pick<Deal, 'stage' | 'value' | 'follow_up_on' | 'closed_on'>>((a, b) => db().from('bd_deals').select('stage, value, follow_up_on, closed_on')
+      .order('id').range(a, b) as unknown as Res<Pick<Deal, 'stage' | 'value' | 'follow_up_on' | 'closed_on'>>)),
+    soft(() => all<ModRow>((a, b) => db().from('project_modules').select('id, name, status, due_on, project:projects(id, name, archived)')
+      .neq('status', 'done').order('due_on', { nullsFirst: false }).range(a, b) as unknown as Res<ModRow>)),
+  ]);
+  const open = (deals ?? []).filter((d) => d.stage !== 'won' && d.stage !== 'lost');
+  const wonMonth = (deals ?? []).filter((d) => d.stage === 'won' && d.closed_on! >= monthStart);
+  const live = (mods ?? []).filter((m) => m.project && !m.project.archived);
+  return {
+    bd: deals && {
+      openValue: open.reduce((n, d) => n + (d.value ?? 0), 0), openCount: open.length,
+      wonValue: wonMonth.reduce((n, d) => n + (d.value ?? 0), 0), wonCount: wonMonth.length,
+      overdue: open.filter((d) => d.follow_up_on && d.follow_up_on < today).length,
+    },
+    delivery: mods && {
+      overdue: live.filter((m) => m.due_on && m.due_on < today).map((m) => ({ id: m.id, name: m.name, due_on: m.due_on!, project: { id: m.project!.id, name: m.project!.name } })),
+      testing: live.filter((m) => m.status === 'testing').length,
+      open: live.length,
+    },
+  };
+});
+export type BizSummary = Awaited<ReturnType<typeof bizSummary>>;
+

@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
-import { currentAttendance, lastMissed, openMessages, personHistory, profileById, teamById } from '@/lib/data';
-import { dur, fmtDateCaps, fmtDateShort, fmtTime, firstName, greeting, leaveLabel, workedMs } from '@/lib/format';
+import { currentAttendance, followUps, lastMissed, myModules, openMessages, personHistory, pipeline, profileById, teamById } from '@/lib/data';
+import { isBd, dur, fmtDateCaps, fmtDateShort, fmtTime, firstName, greeting, leaveLabel, workedMs } from '@/lib/format';
 import { InboxCard, PunchButton, TaskBoard } from '@/components/client';
+import { FollowUps, MyDeals, PipelineGlance } from '@/components/biz';
+import { MyModules } from '@/components/project-ui';
 import { Avatar, DayChecklist, Icon, PageHead, RoleChip, RoleGuide, Sparkline, Stars, Stat, rating } from '@/components/views';
 
 export const metadata: Metadata = { title: 'Today' };
@@ -13,8 +15,10 @@ export default async function TodayPage() {
   const { today, tz } = await getClock();
   // one round trip: the team's lead loads right after the team, and a missed punch-out comes from the month's history
   const team$ = me.team_id ? teamById(me.team_id) : Promise.resolve(null);
-  const [cur, hist, team, inbox, lead] = await Promise.all([
+  const bd = isBd(me);
+  const [cur, hist, team, inbox, lead, mods, pipe, due] = await Promise.all([
     currentAttendance(me.id, today), personHistory(me.id, today, 30), team$, openMessages(me.id), team$.then((t) => (t?.lead_id ? profileById(t.lead_id) : null)),
+    myModules(me.id), bd ? pipeline(today) : null, bd ? followUps([me.id], today) : [],
   ]);
   const missed = lastMissed(hist!.days.flatMap((d) => d.attendance ?? []), today, cur?.id);
   const day = hist!.days.find((d) => d.date === today);
@@ -34,6 +38,8 @@ export default async function TodayPage() {
       {!cur && (off || hol) && <p className="banner note"><Icon name={off === 'wfh' ? 'home' : 'calendar'} size={16} />{hol ? `Holiday today · ${hol}. Enjoy the day off.` : off === 'wfh' ? 'You are working from home today. Punch in as usual when you start.' : `You are on ${leaveLabel(off!).toLowerCase()} today.${off === 'half' ? ' Punch in for the half you work.' : ''}`}</p>}
 
       <InboxCard items={inbox} />
+      {/* Business Development starts the day with their deals */}
+      {bd && pipe && <PipelineGlance stats={pipe.stats} link />}
       <div className="grid-today">
         <section className="card ink punch-card">
           <div className="card-head"><h2>Attendance</h2><span className="muted">{state === 'out' ? 'Not started' : state === 'in' ? 'Working' : 'Finished'}</span></div>
@@ -63,6 +69,8 @@ export default async function TodayPage() {
         </section>
       </div>
 
+      {bd && pipe && <div className="grid-msg"><FollowUps deals={due} today={today} title="Your follow-ups" /><MyDeals deals={pipe.deals.filter((d) => d.owner_id === me.id && d.stage !== 'won' && d.stage !== 'lost')} /></div>}
+      {(mods.length > 0 || (!bd && me.division === 'tech')) && <MyModules modules={mods} today={today} />}
       <div className="grid-duo">
         <DayChecklist items={[
           { label: 'Punch in', done: !!cur, hint: cur ? `at ${fmtTime(cur.punch_in, tz)}` : 'Tap the button when you start' },

@@ -1,5 +1,6 @@
 // The client portal: the app's own frame with a client's two tabs, and the pages that show a client their projects.
-// All of it is read from the leads' sprint targets (clientPortal in lib/data.ts): never evidence, claims or money.
+// Stages and deliveries come from the leads' sprint targets, modules and the team from the project page (clientPortal in
+// lib/data.ts): never evidence, claims or money.
 import Link from 'next/link';
 import type { CSSProperties, ReactNode } from 'react';
 import type { ClientPortal, PlannedItem, PortalProject } from '@/lib/data';
@@ -7,6 +8,8 @@ import { deliverableLabel, firstName, fmtDateShort, fmtStamp, plural, sprintRang
 import type { ClientAccount, ProjectRequest, ProjectRequestStatus } from '@/lib/types';
 import { Arrival, RefreshOnReturn, RememberHome, Settings, ThemeToggle } from './client';
 import { RequestForm, WithdrawRequest } from './client-portal-ui';
+import { ModuleInfo, moduleTally, NotesThread, TeamList } from './project';
+import { ApproveModule, NoteForm } from './project-ui';
 import { PageSwap, SideNav, type NavItem } from './shell-nav';
 import { Avatar, Backdrop, Icon, PageHead, Progress } from './views';
 import { PoweredBy, SynqMark } from './brand';
@@ -119,6 +122,7 @@ function ProjectCard({ p }: { p: PortalProject }) {
       <StageTrack stages={p.stages} small />
       <div className="portal-foot">
         {p.leads.length ? <span className="portal-leads"><Leads p={p} /><span>Led by {names(p.leads)}</span></span> : <span className="muted">Your team is being set up</span>}
+        {p.modules.length > 0 && <span className="portal-line"><small>Modules</small><span>{moduleTally(p.modules)}</span></span>}
         {last ? <span className="portal-line"><small>Latest</small><span>{last.title}</span><em>{fmtDateShort(last.done_on)}</em></span>
           : next ? <span className="portal-line"><small>Next</small><span>{next.title}</span></span> : null}
       </div>
@@ -127,13 +131,16 @@ function ProjectCard({ p }: { p: PortalProject }) {
 }
 
 /** /client: the client's home. A count of their projects, the latest delivery, what this sprint holds, then each project. */
-export function PortalHome({ client, portal }: { client: ClientAccount; portal: ClientPortal }) {
+export function PortalHome({ client, portal, today }: { client: ClientAccount; portal: ClientPortal; today: string }) {
   const { projects, requests, sprints } = portal;
   const live = projects.filter((p) => !p.stages.current).length;
   const latest = projects.flatMap((p) => p.delivered.map((d) => ({ ...d, project: p.name })))
     .sort((a, b) => b.done_on.localeCompare(a.done_on) || b.id - a.id)[0];
   const planned = projects.reduce((n, p) => n + p.planned.now.length, 0);
   const waiting = requests.filter((r) => r.status === 'waiting').length;
+  // modules still to finish that have a date, soonest (or most overdue) first
+  const coming = projects.flatMap((p) => p.modules.filter((m) => m.due_on && m.status !== 'done').map((m) => ({ ...m, project: p })))
+    .sort((a, b) => a.due_on!.localeCompare(b.due_on!)).slice(0, 6);
   return (
     <>
       <PageHead title={client.company} sub={`Hi ${firstName(client.name)}, here is where your projects with White Matrix stand`}
@@ -169,6 +176,25 @@ export function PortalHome({ client, portal }: { client: ClientAccount; portal: 
             </section>
           </div>
           <div className="grid-div">{projects.map((p) => <ProjectCard key={p.id} p={p} />)}</div>
+          {coming.length > 0 && (
+            <section className="card span-all">
+              <div className="card-head"><h2>Coming up</h2><span className="muted">Modules with a due date, soonest first</span></div>
+              <ul className="proj-list coming">
+                {coming.map((m) => {
+                  const late = m.due_on! < today;
+                  return (
+                    <li key={m.id}>
+                      <Link className="proj-name proj-link" href={`/client/projects/${m.project.id}`}>
+                        <b>{m.name}</b><span>{m.project.name}{m.owner ? ` · ${m.owner.name} in charge` : ''}</span>
+                      </Link>
+                      <span className={`mod-due${late ? ' late' : ''}`}><Icon name="calendar" size={13} />{late ? 'Was due' : 'Due'} {fmtDateShort(m.due_on!)}</span>
+                      <span className="mod-pct"><Progress value={m.progress / 100} label={`${m.name}: ${m.progress}%`} /><em>{m.progress}%</em></span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
         </>
       ) : (
         <section className="card empty-card span-all">
@@ -212,7 +238,7 @@ function Plan({ title, start, items }: { title: string; start: string; items: Pl
 }
 
 /** /client/projects/[id]: one project in full. */
-export function PortalProjectView({ p, sprints }: { p: PortalProject; sprints: ClientPortal['sprints'] }) {
+export function PortalProjectView({ p, sprints, today, tz }: { p: PortalProject; sprints: ClientPortal['sprints']; today: string; tz: string }) {
   const earlier = p.delivered.slice(SHOWN);
   return (
     <>
@@ -229,15 +255,24 @@ export function PortalProjectView({ p, sprints }: { p: PortalProject; sprints: C
           <Progress value={p.stages.percent / 100} label={`${p.stages.percent}% complete`} />
         </div>
         <StageTrack stages={p.stages} active={busy(p)} />
-        {p.leads.length > 0 && (
-          <div className="portal-team">
-            <span className="team-label">{p.leads.length === 1 ? 'TEAM LEAD' : 'TEAM LEADS'}</span>
-            <ul className="lead-chips">
-              {p.leads.map((l) => <li key={l.name}><Avatar name={l.name} src={l.avatar_url} size={28} /><span>{l.name}</span></li>)}
-            </ul>
-          </div>
-        )}
       </section>
+      {p.modules.length > 0 && (
+        <section className="card span-all">
+          <div className="card-head"><h2>Modules</h2><span className="muted">{moduleTally(p.modules)}{p.modules.some((m) => m.status === 'testing') ? ' · ready for your sign-off below' : ''}</span></div>
+          <ol className="mod-list">{p.modules.map((m) => <ModuleInfo key={m.id} m={m} today={today} actions={m.status === 'testing' && !p.archived ? <ApproveModule id={m.id} name={m.name} /> : undefined} />)}</ol>
+        </section>
+      )}
+      <div className="grid-msg">
+        <section className="card">
+          <div className="card-head"><h2>Who’s on your project</h2><span className="muted">{p.team.length ? plural(p.team.length, 'person') : 'Being set up'}</span></div>
+          {p.team.length ? <TeamList team={p.team} /> : <p className="empty sm">Your team is being set up. Everyone working on {p.name} shows up here with what they do.</p>}
+        </section>
+        <section className="card">
+          <div className="card-head"><h2>Messages</h2><span className="muted">With the White Matrix team</span></div>
+          <NotesThread notes={p.notes} tz={tz} empty="Ask a question or share feedback. The team replies here." />
+          {!p.archived && <NoteForm projectId={p.id} placeholder="Write to the team" />}
+        </section>
+      </div>
       <div className="grid-msg">
         <section className="card">
           <div className="card-head"><h2>Delivered</h2><span className="muted">{p.delivered.length ? `${plural(p.delivered.length, 'item')}, newest first` : 'Nothing yet'}</span></div>

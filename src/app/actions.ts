@@ -7,7 +7,7 @@ import { getClient, getClock, getMe, homeFor } from '@/lib/session';
 import { clientById, leadTeam, profileById, teamById } from '@/lib/data';
 import {
   BACKDATE, MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, addDays, addedByHand, daysBetween, divisionShort, firstName, fmtDateShort, fmtSpan, fmtTime, inr, isDate,
-  SHIFT_MAX, isDivision, isLeaveKind, isMemberRole, isTime, isWorkerRole, kindLabel, leaveLabel, plural, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
+  SHIFT_MAX, isBd, isDealStage, isDivision, isLeaveKind, isMemberRole, isModuleStatus, isTouchKind, dealStageLabel, isTime, isWorkerRole, kindLabel, leaveLabel, plural, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
 } from '@/lib/format';
 import { usernameToEmail } from '@/lib/env';
 import type { ActionResult, ClientAccount, DayKind, Division, LeaveKind, Milestone, Profile, Project, ProjectKind, ProjectRequestStatus, RequestStatus, Role, SprintStatus, TraineeKpi } from '@/lib/types';
@@ -1250,3 +1250,359 @@ export async function decideRequest(id: number, input: { decision: 'accept' | 'd
   refresh();
   return ok(`Accepted. ${r.client.company} can now follow ${project.name}.`);
 }
+
+/* ---------------- project modules, team and conversation ---------------- */
+// A project's leads, the CEO and the super admin split it into modules, name its team and talk with its clients.
+// Tables come with migration 20261214000000_project_modules.sql.
+const modText = (e: DbErr) => (e.code === 'PGRST205' || e.code === '42P01' ? 'Project modules are not set up yet. Run the latest database migration.' : e.message);
+
+/** The caller, if they run this project (the CEO, the super admin or a lead working on it), and the project; else why not. */
+async function runProject(projectId: unknown): Promise<{ m: Profile; p: { id: number; name: string } } | string> {
+  const m = await me('admin', 'superadmin', 'lead');
+  if (!m) return 'Only the project’s leads, the CEO and the super admin can change this.';
+  const id = Number(projectId);
+  if (!Number.isInteger(id)) return 'Project not found.';
+  const { data: p, error } = await db().from('projects').select('id, name').eq('id', id).maybeSingle();
+  if (error) return error.message;
+  if (!p) return 'Project not found.';
+  if (m.role === 'lead') {
+    const { data: pick, error: e } = await db().from('lead_projects').select('id').eq('lead_id', m.id).eq('project_id', id).maybeSingle();
+    if (e) return e.message;
+    if (!pick) return 'Only leads working on this project can change it.';
+  }
+  return { m, p };
+}
+/** Someone who can be put in charge or on the team: an active member of staff (not the super admin). */
+async function staffer(id: unknown) {
+  const u = id ? await profileById(String(id)) : null;
+  return u?.active && u.role !== 'superadmin' ? u : null;
+}
+type ModuleInput = { name?: string; details?: string | null; status?: string; progress?: number; ownerId?: string | null; dueOn?: string | null };
+/** Checks a module's fields; returns the row to write, or why not. */
+async function moduleRow(input: ModuleInput, creating: boolean): Promise<Record<string, unknown> | string> {
+  const row: Record<string, unknown> = {};
+  if (creating || input.name !== undefined) {
+    const name = str(input.name);
+    if (!name || name.length > NAME_MAX) return 'Name the module (up to 80 characters).';
+    row.name = name;
+  }
+  if (input.details !== undefined) {
+    const details = str(input.details);
+    if (details.length > 500) return 'Keep the details under 500 characters.';
+    row.details = details || null;
+  }
+  if (input.status !== undefined) {
+    if (!isModuleStatus(input.status)) return 'Pick a status.';
+    row.status = input.status;
+    if (input.status === 'done') row.progress = 100;
+  }
+  if (input.progress !== undefined && row.progress === undefined) {
+    const n = Number(input.progress);
+    if (!Number.isInteger(n) || n < 0 || n > 100) return 'Progress goes from 0 to 100.';
+    row.progress = n;
+  }
+  if (input.ownerId !== undefined) {
+    if (input.ownerId && !(await staffer(input.ownerId))) return 'Pick someone on the team to be in charge.';
+    row.owner_id = input.ownerId || null;
+  }
+  if (input.dueOn !== undefined) {
+    if (input.dueOn && !isDate(input.dueOn)) return 'Pick a valid due date.';
+    row.due_on = input.dueOn || null;
+  }
+  return row;
+}
+
+export async function addModule(projectId: number, input: ModuleInput): Promise<ActionResult> {
+  const run = await runProject(projectId);
+  if (typeof run === 'string') return fail(run);
+  const row = await moduleRow(input ?? {}, true);
+  if (typeof row === 'string') return fail(row);
+  const { count, error: e } = await db().from('project_modules').select('id', { count: 'exact', head: true }).eq('project_id', run.p.id);
+  if (e) return fail(modText(e));
+  if ((count ?? 0) >= 60) return fail('A project can have up to 60 modules.');
+  const { error } = await db().from('project_modules').insert({ ...row, project_id: run.p.id, created_by: run.m.id });
+  if (error) return fail(modText(error));
+  await audit(run.m, 'project.module', `${run.p.name}: added module “${row.name}”`);
+  refresh();
+  return ok('Module added');
+}
+
+/** Changes a module. A module marked done is at 100%. The person in charge may move its status and progress themselves. */
+export async function updateModule(id: number, patch: ModuleInput): Promise<ActionResult> {
+  const { data: mod, error: e } = await db().from('project_modules').select('id, project_id, name, status, owner_id').eq('id', Number(id)).maybeSingle();
+  if (e) return fail(modText(e));
+  if (!mod) return fail('Module not found.');
+  let run = await runProject(mod.project_id);
+  if (typeof run === 'string') {
+    const m = await getMe();
+    const own = !!m && mod.owner_id === m.id && Object.keys(patch ?? {}).every((k) => k === 'status' || k === 'progress');
+    if (!own) return fail(run);
+    const { data: p } = await db().from('projects').select('id, name').eq('id', mod.project_id).maybeSingle();
+    if (!p) return fail('Project not found.');
+    run = { m: m!, p };
+  }
+  const row = await moduleRow(patch ?? {}, false);
+  if (typeof row === 'string') return fail(row);
+  if (!Object.keys(row).length) return ok();
+  // leaving "done" by sliding progress back down also leaves the status
+  if (row.progress !== undefined && row.progress !== 100 && row.status === undefined && mod.status === 'done') row.status = 'testing';
+  const { error } = await db().from('project_modules').update({ ...row, updated_at: new Date().toISOString() }).eq('id', mod.id);
+  if (error) return fail(modText(error));
+  if (row.status !== undefined && row.status !== mod.status) await audit(run.m, 'project.module', `${run.p.name}: “${mod.name}” is now ${row.status}`);
+  refresh();
+  return ok(row.status === 'done' && mod.status !== 'done' ? `${mod.name} is done` : 'Module saved');
+}
+
+export async function deleteModule(id: number): Promise<ActionResult> {
+  const { data: mod, error: e } = await db().from('project_modules').select('id, project_id, name').eq('id', Number(id)).maybeSingle();
+  if (e) return fail(modText(e));
+  if (!mod) return fail('Module not found.');
+  const run = await runProject(mod.project_id);
+  if (typeof run === 'string') return fail(run);
+  const { error } = await db().from('project_modules').delete().eq('id', mod.id);
+  if (error) return fail(modText(error));
+  await audit(run.m, 'project.module', `${run.p.name}: removed module “${mod.name}”`);
+  refresh();
+  return ok('Module removed');
+}
+
+/** Puts someone on the project's team with a role ("Frontend", "QA"), changes their role, or (role null) takes them off. */
+export async function setProjectMember(projectId: number, userId: string, role: string | null): Promise<ActionResult> {
+  const run = await runProject(projectId);
+  if (typeof run === 'string') return fail(run);
+  const u = await staffer(userId);
+  if (!u) return fail('Person not found.');
+  if (role === null) {
+    const { error } = await db().from('project_members').delete().eq('project_id', run.p.id).eq('user_id', u.id);
+    if (error) return fail(modText(error));
+    await audit(run.m, 'project.team', `${run.p.name}: took ${u.name} off the team`);
+    refresh();
+    return ok(`${firstName(u.name)} is off the team`);
+  }
+  const r = str(role);
+  if (!r || r.length > 60) return fail('Say what they do on the project (up to 60 characters).');
+  const { error } = await db().from('project_members').upsert({ project_id: run.p.id, user_id: u.id, role: r }, { onConflict: 'project_id,user_id' });
+  if (error) return fail(modText(error));
+  await audit(run.m, 'project.team', `${run.p.name}: ${u.name} as ${r}`);
+  refresh();
+  return ok(`${firstName(u.name)} is on the team as ${r}`);
+}
+
+/** A note in the project's conversation, from someone who runs the project or from a client who follows it. A client's note
+ *  reaches the project's leads in their inbox. */
+export async function postProjectNote(projectId: number, body: string): Promise<ActionResult> {
+  const text = str(body);
+  if (!text) return fail('Write a message first.');
+  if (text.length > 2000) return fail('Keep it under 2,000 characters.');
+  const id = Number(projectId);
+  const staff = await getMe();
+  if (staff) {
+    const run = await runProject(id);
+    if (typeof run === 'string') return fail(run);
+    const { error } = await db().from('project_notes').insert({ project_id: run.p.id, author_id: run.m.id, body: text });
+    if (error) return fail(modText(error));
+    await audit(run.m, 'project.note', `${run.p.name}: wrote to the client`);
+    refresh();
+    return ok('Message sent');
+  }
+  const c = await getClient();
+  if (!c) return fail('Please sign in again.');
+  const { data: link, error: e } = await db().from('client_projects').select('project:projects(id, name)').eq('client_id', c.id).eq('project_id', id).maybeSingle();
+  if (e) return fail(clientText(e));
+  const p = (link as unknown as { project: { id: number; name: string } | null } | null)?.project;
+  if (!p) return fail('Project not found.');
+  const { error } = await db().from('project_notes').insert({ project_id: p.id, client_id: c.id, body: text });
+  if (error) return fail(modText(error));
+  const { data: leads } = await db().from('lead_projects').select('lead_id').eq('project_id', p.id);
+  await Promise.all((leads ?? []).map((l) => db().from('messages').insert({ to_id: l.lead_id, from_id: null, kind: 'note', body: `${c.name} (${c.company}) on ${p.name}: ${text}`.slice(0, 1000) })));
+  await auditClient(c, 'client.note', `wrote on ${p.name}`);
+  refresh();
+  return ok('Message sent. The team will reply here.');
+}
+
+/** A client signs off a module that is in testing: it is done, the conversation records it and the leads hear about it. */
+export async function approveModule(id: number): Promise<ActionResult> {
+  const c = await getClient();
+  if (!c) return fail('Please sign in again.');
+  const { data: mod, error: e } = await db().from('project_modules').select('id, project_id, name, status, project:projects(name)').eq('id', Number(id)).maybeSingle();
+  if (e) return fail(modText(e));
+  const m = mod as unknown as { id: number; project_id: number; name: string; status: string; project: { name: string } | null } | null;
+  if (!m) return fail('Module not found.');
+  const { data: link } = await db().from('client_projects').select('id').eq('client_id', c.id).eq('project_id', m.project_id).maybeSingle();
+  if (!link) return fail('Module not found.');
+  if (m.status !== 'testing') return fail('Only a module in testing can be approved.');
+  const { data: done, error } = await db().from('project_modules').update({ status: 'done', progress: 100, updated_at: new Date().toISOString() })
+    .eq('id', m.id).eq('status', 'testing').select('id');
+  if (error) return fail(modText(error));
+  if (!done?.length) return fail('This module has already changed. Reload to see it.');
+  await db().from('project_notes').insert({ project_id: m.project_id, client_id: c.id, body: `Approved “${m.name}”. It’s done.` });
+  const { data: leads } = await db().from('lead_projects').select('lead_id').eq('project_id', m.project_id);
+  await Promise.all((leads ?? []).map((l) => db().from('messages').insert({ to_id: l.lead_id, from_id: null, kind: 'note', body: `${c.name} (${c.company}) approved “${m.name}” on ${m.project?.name ?? 'their project'}.`.slice(0, 1000) })));
+  await auditClient(c, 'client.approve', `approved “${m.name}” on ${m.project?.name ?? 'a project'}`);
+  refresh();
+  return ok(`${m.name} approved. Thank you!`);
+}
+
+/* ---------------- business development pipeline ---------------- */
+// BD members add deals and work their own; BD leads, the CEO and the super admin work every deal.
+// Tables come with migration 20261215000000_bd_pipeline.sql.
+const bdText = (e: DbErr) => (e.code === 'PGRST205' || e.code === '42P01' ? 'The pipeline is not set up yet. Run the latest database migration.' : e.message);
+type DealInput = { company?: string; contact?: string | null; need?: string | null; stage?: string; value?: number | string | null; ownerId?: string | null;
+  nextStep?: string | null; followUpOn?: string | null; lostReason?: string | null };
+type DealHead = { id: number; company: string; stage: string; owner_id: string | null; created_by: string | null; project_id: number | null; value: number | null };
+
+/** The caller, if they may use the pipeline, and whether they may work every deal. */
+async function bdActor() {
+  const m = await getMe();
+  if (!m) return null;
+  const boss = m.role === 'admin' || m.role === 'superadmin';
+  if (!boss && !isBd(m)) return null;
+  return { m, all: boss || m.role === 'lead' };
+}
+const mayWork = (a: { m: Profile; all: boolean }, d: DealHead) => a.all || d.owner_id === a.m.id || d.created_by === a.m.id;
+const optText = (v: unknown, max: number, what: string): string | null | Error => {
+  const t = str(v);
+  return t.length > max ? new Error(`Keep ${what} under ${max} characters.`) : t || null;
+};
+
+/** Checks a deal's fields; returns the row to write, or why not. */
+async function dealRow(input: DealInput, creating: boolean, a: { m: Profile; all: boolean }, today: string): Promise<Record<string, unknown> | string> {
+  const row: Record<string, unknown> = {};
+  if (creating || input.company !== undefined) {
+    const company = str(input.company);
+    if (!company || company.length > NAME_MAX) return 'Enter the company (up to 80 characters).';
+    row.company = company;
+  }
+  for (const [key, col, max, what] of [['contact', 'contact', 120, 'the contact'], ['need', 'need', 500, 'what they need'], ['nextStep', 'next_step', 200, 'the next step']] as const) {
+    if (input[key] === undefined) continue;
+    const t = optText(input[key], max, what);
+    if (t instanceof Error) return t.message;
+    row[col] = t;
+  }
+  if (input.value !== undefined) {
+    const raw = input.value === null || input.value === '' ? null : Number(String(input.value).replace(/[,₹\s]/g, ''));
+    if (raw !== null && (!Number.isInteger(raw) || raw < 0 || raw > 1e9)) return 'Enter the value in whole rupees.';
+    row.value = raw;
+  }
+  if (input.followUpOn !== undefined) {
+    if (input.followUpOn && !isDate(input.followUpOn)) return 'Pick a valid follow-up date.';
+    row.follow_up_on = input.followUpOn || null;
+  }
+  if (input.ownerId !== undefined) {
+    if (input.ownerId) {
+      const u = await profileById(String(input.ownerId));
+      if (!u?.active || !isBd(u)) return 'Pick someone from Business Development.';
+      if (!a.all && u.id !== a.m.id) return 'Only BD leads and management can give a deal to someone else.';
+    }
+    row.owner_id = input.ownerId || null;
+  }
+  if (input.stage !== undefined) {
+    if (!isDealStage(input.stage)) return 'Pick a stage.';
+    row.stage = input.stage;
+    if (input.stage === 'lost') {
+      const why = str(input.lostReason);
+      if (!why) return 'Say briefly why it was lost: it helps the next one.';
+      if (why.length > 300) return 'Keep the reason under 300 characters.';
+      row.lost_reason = why;
+    } else row.lost_reason = null;
+    row.closed_on = input.stage === 'won' || input.stage === 'lost' ? today : null;
+  }
+  return row;
+}
+async function dealById(id: unknown) {
+  const { data, error } = await db().from('bd_deals').select('id, company, stage, owner_id, created_by, project_id, value').eq('id', Number(id)).maybeSingle();
+  return { deal: data as DealHead | null, error };
+}
+
+export async function createDeal(input: DealInput): Promise<ActionResult> {
+  const a = await bdActor();
+  if (!a) return fail('Only Business Development and management use the pipeline.');
+  const { today } = await getClock();
+  const row = await dealRow({ stage: 'lead', ...input, ownerId: input?.ownerId === undefined ? (isBd(a.m) ? a.m.id : null) : input.ownerId }, true, a, today);
+  if (typeof row === 'string') return fail(row);
+  const { error } = await db().from('bd_deals').insert({ ...row, created_by: a.m.id });
+  if (error) return fail(bdText(error));
+  if (row.owner_id && row.owner_id !== a.m.id) await tell(String(row.owner_id), a.m.id, `${firstName(a.m.name)} gave you a new deal: ${row.company}.`);
+  await audit(a.m, 'bd.deal', `Added deal “${row.company}”${row.value ? ` (${inr(Number(row.value))})` : ''}`);
+  refresh();
+  return ok('Deal added');
+}
+
+/** Changes a deal: its details, owner, follow-up or stage. Won or lost closes it today; moving it back reopens it. */
+export async function updateDeal(id: number, patch: DealInput): Promise<ActionResult> {
+  const a = await bdActor();
+  if (!a) return fail('Only Business Development and management use the pipeline.');
+  const { deal, error: e } = await dealById(id);
+  if (e) return fail(bdText(e));
+  if (!deal) return fail('Deal not found.');
+  if (!mayWork(a, deal)) return fail('Only the deal’s owner, BD leads and management can change it.');
+  const { today } = await getClock();
+  const row = await dealRow(patch ?? {}, false, a, today);
+  if (typeof row === 'string') return fail(row);
+  if (row.stage === deal.stage) { delete row.stage; delete row.closed_on; if (deal.stage !== 'lost') delete row.lost_reason; }
+  if (!Object.keys(row).length) return ok();
+  const { error } = await db().from('bd_deals').update({ ...row, updated_at: new Date().toISOString() }).eq('id', deal.id);
+  if (error) return fail(bdText(error));
+  if (row.owner_id && row.owner_id !== deal.owner_id && row.owner_id !== a.m.id) await tell(String(row.owner_id), a.m.id, `${firstName(a.m.name)} gave you the deal ${deal.company}.`);
+  if (row.stage) await audit(a.m, 'bd.deal', `${deal.company}: ${dealStageLabel(deal.stage as never)} → ${dealStageLabel(row.stage as never)}`);
+  refresh();
+  return ok(row.stage === 'won' ? `${deal.company} won. Well done!` : row.stage ? `Moved to ${dealStageLabel(row.stage as never)}` : 'Deal saved');
+}
+
+export async function deleteDeal(id: number): Promise<ActionResult> {
+  const a = await bdActor();
+  if (!a) return fail('Only Business Development and management use the pipeline.');
+  const { deal, error: e } = await dealById(id);
+  if (e) return fail(bdText(e));
+  if (!deal) return fail('Deal not found.');
+  if (!a.all && deal.created_by !== a.m.id) return fail('Only whoever added the deal, BD leads and management can remove it.');
+  const { error } = await db().from('bd_deals').delete().eq('id', deal.id);
+  if (error) return fail(bdText(error));
+  await audit(a.m, 'bd.deal', `Removed deal “${deal.company}”`);
+  refresh();
+  return ok('Deal removed');
+}
+
+/** Logs a call, email, meeting or note on a deal. */
+export async function logTouch(dealId: number, kind: string, body: string): Promise<ActionResult> {
+  const a = await bdActor();
+  if (!a) return fail('Only Business Development and management use the pipeline.');
+  if (!isTouchKind(kind)) return fail('Pick call, email, meeting or note.');
+  const text = str(body);
+  if (!text || text.length > 1000) return fail('Write what happened (up to 1,000 characters).');
+  const { deal, error: e } = await dealById(dealId);
+  if (e) return fail(bdText(e));
+  if (!deal) return fail('Deal not found.');
+  if (!mayWork(a, deal)) return fail('Only the deal’s owner, BD leads and management can log on it.');
+  const { error } = await db().from('bd_touches').insert({ deal_id: deal.id, author_id: a.m.id, kind, body: text });
+  if (error) return fail(bdText(error));
+  await db().from('bd_deals').update({ updated_at: new Date().toISOString() }).eq('id', deal.id);
+  refresh();
+  return ok('Logged');
+}
+
+/** Management turns a won deal into a client project (or links the project of that name), ready for the Clients tab,
+ *  sprints and modules. */
+export async function dealToProject(id: number): Promise<ActionResult> {
+  const m = await me('admin', 'superadmin');
+  if (!m) return fail('Only the CEO or the super admin can start projects from deals.');
+  const { deal, error: e } = await dealById(id);
+  if (e) return fail(bdText(e));
+  if (!deal) return fail('Deal not found.');
+  if (deal.stage !== 'won') return fail('Only a won deal becomes a project.');
+  if (deal.project_id) return fail('This deal is already a project.');
+  let projectId: number;
+  const { data: p, error } = await db().from('projects').insert({ name: deal.company, kind: 'client', client: deal.company, created_by: m.id }).select('id').single();
+  if (error?.code === '23505') {
+    const { data: same } = await db().from('projects').select('id').ilike('name', deal.company.replace(/[%_\\]/g, (c) => `\\${c}`)).maybeSingle();
+    if (!same) return fail(error.message);
+    projectId = same.id;
+  } else if (error) return fail(error.message);
+  else projectId = p.id;
+  const { error: e2 } = await db().from('bd_deals').update({ project_id: projectId, updated_at: new Date().toISOString() }).eq('id', deal.id);
+  if (e2) return fail(bdText(e2));
+  await audit(m, 'bd.project', `Deal “${deal.company}” became a client project`);
+  refresh();
+  return ok(`${deal.company} is now a client project. Give the client access on the Clients tab.`);
+}
+

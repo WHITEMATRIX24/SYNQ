@@ -172,3 +172,40 @@ export interface ProjectRequest {
   decision_note: string | null;
   created_at: string;
 }
+
+/* ---------------- project modules ---------------- */
+export type ModuleStatus = 'planned' | 'building' | 'testing' | 'done' | 'on_hold';
+/** One part of a project, with the person in charge of it. Clients see every field. */
+export interface ProjectModule {
+  id: number;
+  project_id: number;
+  name: string;
+  details: string | null;
+  status: ModuleStatus;
+  progress: number; // 0-100; 100 when done
+  owner_id: string | null;
+  due_on: string | null;
+  updated_at: string;
+}
+
+/* ---------------- business development ---------------- */
+export type DealStage = 'lead' | 'contacted' | 'meeting' | 'proposal' | 'negotiation' | 'won' | 'lost';
+export type TouchKind = 'call' | 'email' | 'meeting' | 'note';
+/** A deal in the BD pipeline. */
+export interface Deal {
+  id: number;
+  company: string;
+  contact: string | null;
+  need: string | null;
+  stage: DealStage;
+  value: number | null;
+  owner_id: string | null;
+  next_step: string | null;
+  follow_up_on: string | null;
+  lost_reason: string | null;
+  closed_on: string | null;
+  project_id: number | null;
+  created_by: string | null;
+  updated_at: string;
+}
+

@@ -1,10 +1,11 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { getClock, getMe, homeFor } from '@/lib/session';
-import { companyOverview, pendingFor } from '@/lib/data';
+import { bizSummary, companyOverview, pendingFor } from '@/lib/data';
 import { isDate, isDivision } from '@/lib/format';
 import { OverviewView } from '@/components/overview';
 import { AuthScreen } from '@/components/setup';
+import { BizRow } from '@/components/biz';
 
 export const metadata: Metadata = { title: 'Super admin' };
 
@@ -20,10 +21,11 @@ export default async function AdminPage({ searchParams }: PageProps<'/admin'>) {
   const q = sp.date;
   const div = isDivision(sp.div) ? sp.div : null;
   const date = isDate(q) && q <= today ? q : today;
-  const [ov, pending] = await Promise.all([companyOverview(date, div), pendingFor(me)]);
+  const [ov, pending, biz] = await Promise.all([companyOverview(date, div), pendingFor(me), bizSummary(today)]);
   return (
     <>
       <OverviewView ov={ov} today={today} tz={tz} basePath="/admin" title="Control room" viewer={me} pending={pending}>
+        <BizRow biz={biz} today={today} />
       </OverviewView>
     </>
   );

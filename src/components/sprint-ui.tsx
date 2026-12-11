@@ -1,6 +1,7 @@
 'use client';
 // Incentive sprint editors. A lead: their projects, the sprint's targets, the claim's answers, submit and withdraw.
 // The CEO and the super admin: the review panel and the company's project list.
+import Link from 'next/link';
 import { useState, useTransition } from 'react';
 import { addTarget, createProject, deleteTarget, pickProject, reviewSprint, saveSprint, submitSprint, updateProject, updateTarget, withdrawSprint } from '@/app/actions';
 import { MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, fmtDateShort, inr, kindLabel, milestoneLabel, traineeLabel } from '@/lib/format';
@@ -44,7 +45,7 @@ export function MyProjects({ projects, picked }: { projects: Project[]; picked: 
         <ul className="proj-list">
           {mine.map((p) => (
             <li key={p.id} className={p.archived ? 'off' : undefined}>
-              <span className="proj-name"><b>{p.name}</b>{(p.client || p.archived) && <span>{p.archived ? 'Archived' : p.client}</span>}</span>
+              <Link className="proj-name proj-link" href={`/projects/${p.id}`} title="Modules, team and client messages"><b>{p.name}</b>{(p.client || p.archived) && <span>{p.archived ? 'Archived' : p.client}</span>}</Link>
               <KindBadge kind={p.kind} />
               <button type="button" className="icon-btn" disabled={pending} onClick={() => run(() => pickProject(p.id, false))} aria-label={`Remove ${p.name} from your projects`} title="Remove from my projects"><Icon name="x" size={15} /></button>
             </li>
@@ -153,7 +154,7 @@ function BoardRow({ p }: { p: BoardProject }) {
   );
   return (
     <li className={`${p.archived ? 'off' : ''}${pending ? ' busy' : ''}`}>
-      <span className="proj-name"><b>{p.name}</b><span>{[p.client, p.archived ? 'Archived' : p.leads.length ? null : 'No lead yet'].filter(Boolean).join(' · ') || `${p.leads.length} ${p.leads.length === 1 ? 'lead' : 'leads'}`}</span></span>
+      <Link className="proj-name proj-link" href={`/projects/${p.id}`} title="Modules, team and client messages"><b>{p.name}</b><span>{[p.client, p.archived ? 'Archived' : p.leads.length ? null : 'No lead yet'].filter(Boolean).join(' · ') || `${p.leads.length} ${p.leads.length === 1 ? 'lead' : 'leads'}`}</span></Link>
       {p.leads.length > 0 && <AvatarStack names={p.leads.map((l) => l.name)} size={26} max={3} />}
       <span className="task-actions">
         <button type="button" className="icon-btn" onClick={() => setEditing(true)} aria-label={`Edit ${p.name}`} title="Edit"><Icon name="edit" size={16} /></button>

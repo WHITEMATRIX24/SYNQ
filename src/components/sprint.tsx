@@ -136,7 +136,7 @@ export function SprintView({ data, lead, start, today, tz, mode, path, back }: {
               <ul className="proj-list">
                 {mine.map((p) => (
                   <li key={p.id} className={p.archived ? 'off' : undefined}>
-                    <span className="proj-name"><b>{p.name}</b>{p.client && <span>{p.client}</span>}</span><KindBadge kind={p.kind} />
+                    <Link className="proj-name proj-link" href={`/projects/${p.id}`}><b>{p.name}</b>{p.client && <span>{p.client}</span>}</Link><KindBadge kind={p.kind} />
                   </li>
                 ))}
               </ul>

@@ -14,7 +14,7 @@ const LABEL: Record<string, string> = {
   'leave.request': 'Asked for leave', 'leave.decide': 'Answered leave', 'leave.cancel': 'Cancelled leave', 'wfh.set': 'Set work from home', 'wfh.remove': 'Removed work from home',
   'correction.request': 'Asked for punch fix', 'correction.decide': 'Answered punch fix', 'correction.cancel': 'Cancelled punch fix',
   'clients.create': 'Added client', 'clients.update': 'Changed client', 'clients.projects': 'Changed client projects', 'clients.accept': 'Accepted project request',
-  'clients.decline': 'Declined project request', 'client.request': 'Client asked for a project', 'client.withdraw': 'Client withdrew request', 'client.password': 'Client changed password',
+  'clients.decline': 'Declined project request', 'client.request': 'Client asked for a project', 'client.withdraw': 'Client withdrew request', 'client.note': 'Client wrote on a project', 'client.approve': 'Client approved a module', 'bd.deal': 'Changed a deal', 'bd.project': 'Deal became a project', 'project.module': 'Changed project modules', 'project.team': 'Changed project team', 'project.note': 'Wrote to a client', 'client.password': 'Client changed password',
 };
 
 export default async function ActivityPage() {

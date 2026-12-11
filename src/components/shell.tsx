@@ -3,7 +3,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { getClock, homeFor } from '@/lib/session';
 import { currentAttendance, openMessages, pendingFor, waitingRequests } from '@/lib/data';
-import { isWorkerRole, personLabel } from '@/lib/format';
+import { isBd, isWorkerRole, personLabel } from '@/lib/format';
 import type { Profile, Role } from '@/lib/types';
 import { Arrival, RefreshOnReturn, RememberHome, LiveClock, Notifier, PunchButton, Settings, ThemeToggle } from './client';
 import { Avatar, Backdrop, Icon } from './views';
@@ -54,6 +54,15 @@ export const NAV: Record<Role, NavItem[]> = {
   ],
 };
 
+const PIPELINE: NavItem = { href: '/pipeline', label: 'BD pipeline', icon: 'rupee', short: 'Pipeline' };
+/** The tabs for this person: Business Development gets the pipeline second, management right after the daily report. */
+export function navFor(me: Pick<Profile, 'role' | 'division'>): NavItem[] {
+  const nav = [...NAV[me.role]];
+  if (isBd(me)) nav.splice(1, 0, PIPELINE);
+  else if (me.role === 'admin' || me.role === 'superadmin') nav.splice(nav.findIndex((n) => n.href === '/report') + 1, 0, PIPELINE);
+  return nav;
+}
+
 /** The app frame, rendered once by the (app) layout: it stays on screen while pages change inside it. */
 export async function Shell({ me, children }: { me: Profile; children: ReactNode }) {
   const punches = isWorkerRole(me.role);
@@ -67,7 +76,7 @@ export async function Shell({ me, children }: { me: Profile; children: ReactNode
     watcher ? waitingRequests().catch(() => 0) : 0, // client requests waiting: a count on the Clients tab
   ]);
   const badges: Record<string, number> = { '/leave': pending, '/clients': asks };
-  const nav = NAV[me.role].map((n) => (badges[n.href] ? { ...n, badge: badges[n.href] } : n));
+  const nav = navFor(me).map((n) => (badges[n.href] ? { ...n, badge: badges[n.href] } : n));
   // a team lead can punch in a second time the same day, to finish work later
   const again = me.role === 'lead' && !!att?.punch_out && !att.in_2 && att.date === today;
   const punchState = !att || again ? 'out' : att.punch_out ? 'done' : 'in';

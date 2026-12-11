@@ -14,5 +14,5 @@ export default async function ClientHomePage() {
   if (!client) redirect('/login/client');
   const { today } = await getClock();
   const portal = await clientPortal(client.id, today);
-  return portal ? <PortalHome client={client} portal={portal} /> : <PortalSoon />;
+  return portal ? <PortalHome client={client} portal={portal} today={today} /> : <PortalSoon />;
 }

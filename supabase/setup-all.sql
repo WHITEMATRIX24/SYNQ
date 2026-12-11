@@ -518,10 +518,107 @@ alter table public.client_requests enable row level security;
 
 notify pgrst, 'reload schema';
 
+-- ======== migrations/20261214000000_project_modules.sql ========
+-- Module-wise tracking, project teams and a client conversation per project. Leads on a project (and the CEO and the super
+-- admin) split it into modules, each with one person in charge, a status, progress and a due date; name who works on the
+-- project and in what role; and talk with the client. Clients read all of it on their portal and can write back.
+-- Run after 20261213000000_client_portal.sql. Until it runs, project pages and the portal simply show no modules.
+
+create table public.project_modules (
+  id bigint generated always as identity primary key,
+  project_id bigint not null references public.projects (id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 80),
+  details text check (details is null or char_length(details) <= 500),
+  status text not null default 'planned' check (status in ('planned', 'building', 'testing', 'done', 'on_hold')),
+  progress smallint not null default 0 check (progress between 0 and 100),
+  owner_id uuid references public.profiles (id) on delete set null,   -- the person in charge
+  due_on date,
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint project_modules_done_ck check (status <> 'done' or progress = 100)
+);
+create index project_modules_project on public.project_modules (project_id);
+create index project_modules_owner on public.project_modules (owner_id);
+
+-- Who works on a project and as what ("Frontend", "QA", "Project manager"). Leads come from lead_projects.
+create table public.project_members (
+  id bigint generated always as identity primary key,
+  project_id bigint not null references public.projects (id) on delete cascade,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  role text not null check (char_length(role) between 1 and 60),
+  created_at timestamptz not null default now(),
+  unique (project_id, user_id)
+);
+create index project_members_user on public.project_members (user_id);
+
+-- One conversation per project between White Matrix and the clients who follow it. A note is written by staff or by a client.
+create table public.project_notes (
+  id bigint generated always as identity primary key,
+  project_id bigint not null references public.projects (id) on delete cascade,
+  author_id uuid references public.profiles (id) on delete set null,
+  client_id uuid references public.clients (id) on delete set null,
+  body text not null check (char_length(body) between 1 and 2000),
+  created_at timestamptz not null default now(),
+  constraint project_notes_one_author check (author_id is null or client_id is null)
+);
+create index project_notes_project on public.project_notes (project_id, created_at desc);
+
+-- Same model as every other table: the browser never reads tables directly; the server checks access.
+alter table public.project_modules enable row level security;
+alter table public.project_members enable row level security;
+alter table public.project_notes enable row level security;
+
+notify pgrst, 'reload schema';
+
+-- ======== migrations/20261215000000_bd_pipeline.sql ========
+-- The Business Development pipeline: every deal BD is working, from first contact to won or lost, with each call, email,
+-- meeting and note logged against it. BD members add deals and work their own; BD leads, the CEO and the super admin see and
+-- edit every deal. A won deal can become a client project in one step (project_id).
+-- Run after 20261214000000_project_modules.sql. Until it runs, the Pipeline tab asks for it.
+
+create table public.bd_deals (
+  id bigint generated always as identity primary key,
+  company text not null check (char_length(company) between 1 and 80),
+  contact text check (contact is null or char_length(contact) <= 120),        -- name, email or phone
+  need text check (need is null or char_length(need) <= 500),                 -- what they want from White Matrix
+  stage text not null default 'lead' check (stage in ('lead', 'contacted', 'meeting', 'proposal', 'negotiation', 'won', 'lost')),
+  value integer check (value is null or value between 0 and 1000000000),      -- expected value in rupees
+  owner_id uuid references public.profiles (id) on delete set null,
+  next_step text check (next_step is null or char_length(next_step) <= 200),
+  follow_up_on date,
+  lost_reason text check (lost_reason is null or char_length(lost_reason) <= 300),
+  closed_on date,                                                             -- the day it was won or lost
+  project_id bigint references public.projects (id) on delete set null,       -- the client project a won deal became
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint bd_deals_closed_ck check ((stage in ('won', 'lost')) = (closed_on is not null))
+);
+create index bd_deals_owner on public.bd_deals (owner_id);
+create index bd_deals_open_follow_up on public.bd_deals (follow_up_on) where stage not in ('won', 'lost');
+
+-- What happened on a deal: a call, an email, a meeting or a note, newest first.
+create table public.bd_touches (
+  id bigint generated always as identity primary key,
+  deal_id bigint not null references public.bd_deals (id) on delete cascade,
+  author_id uuid references public.profiles (id) on delete set null,
+  kind text not null check (kind in ('call', 'email', 'meeting', 'note')),
+  body text not null check (char_length(body) between 1 and 1000),
+  created_at timestamptz not null default now()
+);
+create index bd_touches_deal on public.bd_touches (deal_id, created_at desc);
+
+-- Same model as every other table: the browser never reads tables directly; the server checks access.
+alter table public.bd_deals enable row level security;
+alter table public.bd_touches enable row level security;
+
+notify pgrst, 'reload schema';
+
 -- ======== check ========
--- The result should show: 15 tables, the holidays kind column, punch + company_clock functions, and the avatars bucket.
+-- The result should show: 20 tables, the holidays kind column, punch + company_clock functions, and the avatars bucket.
 select
-  (select count(*) from pg_tables where schemaname = 'public' and tablename in ('profiles','teams','attendance','tasks','messages','projects','lead_projects','sprints','sprint_targets','holidays','leave_requests','corrections','clients','client_projects','client_requests')) as tables_of_15,
+  (select count(*) from pg_tables where schemaname = 'public' and tablename in ('profiles','teams','attendance','tasks','messages','projects','lead_projects','sprints','sprint_targets','holidays','leave_requests','corrections','clients','client_projects','client_requests','project_modules','project_members','project_notes','bd_deals','bd_touches')) as tables_of_20,
   (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'holidays' and column_name = 'kind') as holiday_kind_of_1,
   (select count(*) from pg_proc where proname in ('punch','company_clock')) as functions_of_2,
   (select count(*) from storage.buckets where id = 'avatars') as avatar_bucket_of_1;
