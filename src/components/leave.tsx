@@ -1,10 +1,11 @@
-// The Leave page: asking for leave, WFH and punch fixes, approving them, the month calendar and company holidays.
+// The Leave page (asking for leave, WFH and punch fixes, approving them) and the Calendar page (the month, company holidays).
 import type { LeaveDesk } from '@/lib/data';
 import {
-  BACKDATE, LEAVE_ICON as KIND_ICON, addDays, addedByHand, dayRuns, dur, fmtDateShort, fmtSpan, fmtStamp, fmtTime, firstName, isWorkerRole, leaveDays, leaveLabel, leaveOn, leaveShort,
+  BACKDATE, LEAVE_ICON as KIND_ICON, addDays, addedByHand, dayRuns, dur, fmtDateLong, fmtDateShort, fmtSpan, fmtStamp, fmtTime, firstName, isWorkerRole, leaveDays, leaveLabel, leaveOn, leaveShort,
   isLive, monthYear, plural, statusLabel, workedMs,
 } from '@/lib/format';
 import type { LeaveKind, Profile, RequestStatus } from '@/lib/types';
+import { DayDetails, type DayInfo } from './day-details';
 import { CancelRequest, Decide, FixForm, HolidayList, HolidayManager, LeaveForm, WfhForPeople, type OpenDay } from './leave-ui';
 import { NavLink } from './nav-link';
 import { Avatar, Icon, PageHead, withQuery } from './views';
@@ -14,7 +15,7 @@ const dayCount = (r: { kind: LeaveKind; starts_on: string; ends_on: string }) =>
 const STATUS_CHIP: Record<RequestStatus, string> = { pending: 'chip live', approved: 'chip accent', rejected: 'chip', cancelled: 'chip off' };
 const USED_LABEL: Record<LeaveKind, string> = { casual: 'casual', sick: 'sick', half: 'half days', wfh: 'WFH' };
 
-export function LeaveView({ desk, me, today, tz, month, fix, approver }: { desk: LeaveDesk; me: Profile; today: string; tz: string; month: string; fix: string | null; approver: string }) {
+export function LeaveView({ desk, me, today, tz, fix, approver }: { desk: LeaveDesk; me: Profile; today: string; tz: string; fix: string | null; approver: string }) {
   const worker = isWorkerRole(me.role);
   const boss = me.role === 'admin' || me.role === 'superadmin';
   const waiting = desk.leaveQueue.length + desk.fixQueue.length;
@@ -87,7 +88,7 @@ export function LeaveView({ desk, me, today, tz, month, fix, approver }: { desk:
         right={<span className="head-chips">
           {waiting > 0 && <a className="chip accent" href="#approvals">{plural(waiting, 'request')} waiting</a>}
           {wfhToday && <span className="chip"><Icon name="home" size={14} />&nbsp;Everyone WFH today</span>}
-          {nextHoliday && <span className="chip"><Icon name="calendar" size={14} />&nbsp;{nextHoliday.day === today ? 'Holiday today' : `Next holiday ${fmtDateShort(nextHoliday.day)}`}</span>}
+          {nextHoliday && <NavLink className="chip" href="/calendar"><Icon name="calendar" size={14} />&nbsp;{nextHoliday.day === today ? 'Holiday today' : `Next holiday ${fmtDateShort(nextHoliday.day)}`}</NavLink>}
         </span>} />
 
       {waiting > 0 && approvals}
@@ -104,10 +105,6 @@ export function LeaveView({ desk, me, today, tz, month, fix, approver }: { desk:
           </section>
         </div>
       )}
-
-      <section className="card span-all">
-        <Calendar desk={desk} month={month} today={today} me={me} />
-      </section>
 
       <div className="grid-msg">
         {worker && (
@@ -143,11 +140,6 @@ export function LeaveView({ desk, me, today, tz, month, fix, approver }: { desk:
           </section>
         )}
         {!waiting && !worker && approvals}
-        <section className="card" id="days">
-          <div className="card-head"><h2>Holidays &amp; WFH days</h2><span className="muted">Company-wide</span></div>
-          {boss ? <HolidayManager holidays={upcoming} earlier={desk.holidays.filter((h) => h.day < today && h.day >= addDays(today, -BACKDATE))} today={today} />
-            : <HolidayList holidays={upcoming} today={today} max={8} />}
-        </section>
         {boss && (
           <section className="card" id="wfh">
             <div className="card-head"><h2>Work from home</h2><span className="muted">For chosen people</span></div>
@@ -160,7 +152,31 @@ export function LeaveView({ desk, me, today, tz, month, fix, approver }: { desk:
   );
 }
 
-/** The month at a glance: holidays, and who is on leave or working from home each day. */
+/** The Calendar page: the month, and the company's holidays and WFH days (the CEO and the super admin set them here). */
+export function CalendarView({ desk, me, today, month }: { desk: LeaveDesk; me: Profile; today: string; month: string }) {
+  const boss = me.role === 'admin' || me.role === 'superadmin';
+  const upcoming = desk.holidays.filter((h) => h.day >= today);
+  const nextHoliday = upcoming.find((h) => h.kind === 'holiday');
+  return (
+    <>
+      <PageHead title="Calendar" sub="Holidays, leave and work from home, day by day"
+        right={<span className="head-chips">
+          {nextHoliday && <span className="chip"><Icon name="calendar" size={14} />&nbsp;{nextHoliday.day === today ? 'Holiday today' : `Next holiday ${fmtDateShort(nextHoliday.day)}`}</span>}
+          <NavLink className="chip" href="/leave">Leave &amp; requests</NavLink>
+        </span>} />
+      <section className="card span-all">
+        <Calendar desk={desk} month={month} today={today} me={me} />
+      </section>
+      <section className="card span-all" id="days">
+        <div className="card-head"><h2>Holidays &amp; WFH days</h2><span className="muted">Company-wide</span></div>
+        {boss ? <HolidayManager holidays={upcoming} earlier={desk.holidays.filter((h) => h.day < today && h.day >= addDays(today, -BACKDATE))} today={today} />
+          : <HolidayList holidays={upcoming} today={today} max={8} />}
+      </section>
+    </>
+  );
+}
+
+/** The month at a glance: holidays, and who is on leave or working from home each day. Tap a day for its details. */
 function Calendar({ desk, month, today, me }: { desk: LeaveDesk; month: string; today: string; me: Profile }) {
   const first = month + '-01';
   const thisMonth = month === today.slice(0, 7);
@@ -176,17 +192,20 @@ function Calendar({ desk, month, today, me }: { desk: LeaveDesk; month: string; 
   const count = (wfh: boolean) => new Set(away.filter((e) => (e.kind === 'wfh') === wfh).map((e) => e.user_id)).size;
   // the month's company days, a run of days as one line, for the phone list (its cells are too small for names)
   const runs = dayRuns(desk.holidays.filter((h) => h.day.slice(0, 7) === month));
+  const kindOf = (k: LeaveKind) => (k === 'sick' || k === 'casual' ? 'leave' : k);
+  const info: Record<string, DayInfo> = {}; // what the popup shows for each day: filled while the cells are drawn
   return (
     <>
       <div className="card-head cal-head">
         <h2><Icon name="calendar" size={18} /> {monthYear(first)}</h2>
         <span className="cal-nav">
           <span className="muted">{count(false)} on leave · {count(true)} WFH</span>
-          {!thisMonth && <NavLink className="chip" href="/leave" scroll={false}>This month</NavLink>}
-          <NavLink className="circle sm" href={withQuery('/leave', { m: prev })} aria-label={`Previous month, ${monthYear(prev + '-01')}`} scroll={false}><Icon name="left" size={16} /></NavLink>
-          <NavLink className="circle sm" href={withQuery('/leave', { m: next })} aria-label={`Next month, ${monthYear(next + '-01')}`} scroll={false}><Icon name="right" size={16} /></NavLink>
+          {!thisMonth && <NavLink className="chip" href="/calendar" scroll={false}>This month</NavLink>}
+          <NavLink className="circle sm" href={withQuery('/calendar', { m: prev })} aria-label={`Previous month, ${monthYear(prev + '-01')}`} scroll={false}><Icon name="left" size={16} /></NavLink>
+          <NavLink className="circle sm" href={withQuery('/calendar', { m: next })} aria-label={`Next month, ${monthYear(next + '-01')}`} scroll={false}><Icon name="right" size={16} /></NavLink>
         </span>
       </div>
+      <DayDetails days={info}>
       <div className="cal">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <span key={d} className="cal-dow" aria-hidden="true">{d}</span>)}
         {cells.map((d, i) => {
@@ -195,24 +214,30 @@ function Calendar({ desk, month, today, me }: { desk: LeaveDesk; month: string; 
           const here = away.filter((e) => e.starts_on <= d && e.ends_on >= d && leaveOn(away, e.user_id, d) === e.kind);
           const cls = ['cal-day', d.slice(0, 7) !== month && 'out', d === today && 'today', i % 7 > 4 && 'weekend', day && (wfh ? 'wfh-day' : 'holiday'), d < today && 'past'].filter(Boolean).join(' ');
           const label = [fmtDateShort(d), day && (wfh ? `Everyone works from home: ${day.name}` : day.name), ...here.map((e) => `${e.name}: ${leaveShort(e.kind, hide(e))}`)].filter(Boolean).join(' · ');
+          info[d] = {
+            title: fmtDateLong(d), note: d === today ? 'Today' : i % 7 > 4 ? 'Weekend' : null,
+            day: day ? { name: day.name, wfh } : null,
+            people: here.map((e) => ({ key: e.user_id + e.starts_on, name: e.name, avatar: e.avatar, kind: kindOf(e.kind), what: leaveShort(e.kind, hide(e)), span: e.starts_on === e.ends_on ? null : span(e.starts_on, e.ends_on) })),
+          };
           return (
-            <div key={d} className={cls} title={label}>
-              <span className="cal-num" aria-label={label}>{Number(d.slice(8))}</span>
+            <button type="button" key={d} className={cls} data-day={d} aria-label={`${label}. Show details`} aria-haspopup="dialog">
+              <span className="cal-num" aria-hidden="true">{Number(d.slice(8))}</span>
               {day && <span className="cal-hol" aria-hidden="true">{wfh ? `WFH · ${day.name}` : day.name}</span>}
               {here.length > 0 && (
                 <span className="cal-people" aria-hidden="true">
                   {here.slice(0, 3).map((e) => (
-                    <span key={e.user_id + e.starts_on} className={`cal-who kind-${e.kind === 'sick' || e.kind === 'casual' ? 'leave' : e.kind}`}>
+                    <span key={e.user_id + e.starts_on} className={`cal-who kind-${kindOf(e.kind)}`}>
                       <i /><span>{firstName(e.name)}</span>
                     </span>
                   ))}
                   {here.length > 3 && <span className="cal-more">+{here.length - 3}</span>}
                 </span>
               )}
-            </div>
+            </button>
           );
         })}
       </div>
+      </DayDetails>
       {(away.length > 0 || runs.length > 0) && (
         <ul className="cal-list">
           {runs.map((r) => (

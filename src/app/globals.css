@@ -2277,3 +2277,114 @@ details.more[open] > summary { margin-bottom: 8px; }
   .client-ask .decide .seg.wide { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .stage { animation-name: fade !important; animation-duration: 160ms !important; animation-delay: 0s !important; } }
+
+/* teams: tiles in a row share a height, the add-member picker sits on the bottom edge, so the grid reads as even rows */
+.division-block .grid-cards { align-items: stretch; }
+.team-card > .select { margin-top: auto; }
+/* the new-team name stays readable while typing: the shared focus style would put light glass under the light text */
+.card.new-team .field input:focus { background-color: color-mix(in srgb, var(--on-ink) 12%, transparent); color: var(--on-ink); }
+.card.new-team .field input::placeholder { color: color-mix(in srgb, var(--on-ink) 45%, transparent); }
+
+/* sign-in: the eye in the password line shows or hides what's typed */
+.pw-wrap { position: relative; display: block; }
+.pw-wrap input { width: 100%; padding-right: 46px; }
+.auth-sheet .pw-wrap input { padding-right: 44px; }
+.pw-eye {
+  position: absolute; top: 50%; right: 2px; transform: translateY(-50%); display: grid; place-items: center; width: 40px; height: 40px;
+  padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted); -webkit-tap-highlight-color: transparent;
+  transition: color 0.2s, background-color 0.2s, transform var(--t-fast) var(--ease-out);
+}
+@media (hover: hover) { .pw-eye:hover { color: var(--text); background: var(--soft); } }
+.pw-eye[aria-pressed='true'] { color: var(--accent); }
+.pw-eye:active { transform: translateY(-50%) scale(0.9); }
+.pw-eye:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+
+/* calendar days are buttons: tap one for its details */
+button.cal-day { font: inherit; color: inherit; text-align: start; background-color: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.2s, box-shadow 0.2s, transform var(--t-fast) var(--ease-out); }
+@media (hover: hover) { button.cal-day:hover { border-color: color-mix(in srgb, var(--accent) 55%, transparent); } }
+button.cal-day:active { transform: scale(0.97); }
+button.cal-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cal-day[data-open] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent), 0 10px 24px -14px color-mix(in srgb, var(--accent) 70%, transparent); }
+
+/* the day's card: grows out of its square (see day-details.tsx), floats beside it */
+.day-pop {
+  position: absolute; z-index: 65; top: 0; left: 0; transform-origin: 0 0;
+  max-height: min(440px, 72vh); overflow-y: auto; overscroll-behavior: contain; padding: 16px; border-radius: 24px; outline: none;
+  background: var(--card); border: 1px solid var(--line); /* solid like .modal: the days behind must not show through */
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 28px 60px -22px rgba(0, 0, 0, 0.4), 0 6px 16px -8px rgba(0, 0, 0, 0.18);
+}
+.day-pop-in { display: flex; flex-direction: column; gap: 12px; }
+.day-pop-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.day-pop-head > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.day-pop-head b { font-size: var(--fs-md); font-weight: 700; letter-spacing: -0.01em; }
+.day-pop-head small { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.day-pop-head .icon-btn { margin: -4px -6px 0 0; }
+.day-pop-tag { display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--k) 12%, transparent); color: var(--k); }
+.day-pop-tag > span { display: flex; flex-direction: column; color: var(--text); }
+.day-pop-tag b { font-size: var(--fs-base); }
+.day-pop-tag small, .day-pop-list small { font-size: var(--fs-xs); color: var(--muted); }
+.day-pop-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.day-pop-list li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 6px 8px 6px 6px; border-radius: 16px; background: color-mix(in srgb, var(--k) 7%, transparent); }
+.day-pop-list li > span { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.day-pop-list b { font-size: var(--fs-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day-pop-list i { width: 8px; height: 8px; border-radius: 50%; background: var(--k); }
+.day-pop-list li.kind-half i { background: linear-gradient(90deg, var(--k) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--k); }
+.day-pop-empty { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+
+/* dashboard: the day at a glance, one row of figures under the header */
+.glance { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.25fr); padding: 6px; gap: 0; }
+.glance-cell { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 14px 18px; border-radius: 22px; color: inherit; text-decoration: none; }
+.glance-cell + .glance-cell::before { content: ''; position: absolute; left: 0; top: 18px; bottom: 18px; width: 1px; background: var(--line); }
+.glance-cell .stat-label { display: inline-flex; align-items: center; gap: 6px; text-transform: uppercase; letter-spacing: 0.05em; }
+.glance-cell .stat-label svg { color: var(--accent); }
+.glance-cell .stat-value { font-size: var(--fs-num-sm); }
+.glance-cell .stat-value small { font-size: 0.5em; color: var(--muted); letter-spacing: 0; margin-left: 2px; }
+.glance-cell .stat-sub { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.glance-cell .progress { margin-top: auto; }
+.glance .live-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--wm-teal); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wm-teal) 22%, transparent); }
+.glance-cell.link { transition: background-color 0.2s; }
+.glance-cell.link .stat-sub svg { color: var(--accent); transition: transform var(--t-fast) var(--ease-out); }
+@media (hover: hover) { .glance-cell.link:hover { background: var(--soft); } .glance-cell.link:hover .stat-sub svg { transform: translateX(3px); } }
+.glance-cell.link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.glance .spark-cell .spark { width: 100%; height: 44px; margin-top: auto; }
+.team-head > .muted { padding-bottom: 6px; }
+@media (max-width: 1180px) {
+  .glance { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .glance .spark-cell { grid-column: 1 / -1; }
+  .glance .spark-cell::before { display: none; }
+  .grid3.attn-first > :first-child { grid-column: 1 / -1; } /* what needs a hand keeps the wide spot */
+  .grid3.attn-first > :last-child { grid-column: auto; }
+}
+@media (max-width: 760px) {
+  .glance { grid-template-columns: 1fr 1fr; padding: 4px; }
+  .glance-cell { padding: 12px 14px; }
+  .glance-cell:nth-child(odd)::before { display: none; }
+  .glance-cell:nth-child(n + 3) { border-top: 1px solid var(--line); border-radius: 0; }
+  .grid3.attn-first > :last-child { grid-column: auto; }
+}
+
+/* the dashboard's attendance: tighter rows, so the whole company fits without scrolling */
+.tl-compact > .card-head { margin-bottom: 4px; }
+.tl-compact .tl-rows { gap: 5px; padding: 6px 0; }
+.tl-compact .tl-row, .tl-compact .tl-pill, .tl-compact .tl-break, .tl-compact .tl-pill.second::before { height: 32px; }
+.tl-compact .tl-pill { min-width: max(32px, var(--w)); padding-left: 3px; }
+.tl-compact .tl-pill > .avatar { margin: 3px 0; }
+.tl-compact .tl-pill.stale > .avatar { margin: 1.5px 0; }
+.tl-compact .tl-name { font-size: var(--fs-sm); }
+.tl-compact .tl-dur { font-size: var(--fs-xs); }
+.tl-compact .timeline { gap: 8px; }
+@container (max-width: 600px) { /* name and hours stacked: a little taller */
+  .tl-compact .tl-row, .tl-compact .tl-pill, .tl-compact .tl-break, .tl-compact .tl-pill.second::before { height: 36px; }
+  .tl-compact .tl-pill > .avatar { margin: 5px 0; }
+  .tl-compact .tl-pill.stale > .avatar { margin: 3.5px 0; }
+  .tl-compact .tl-name { font-size: var(--fs-xs); line-height: 1.15; }
+  .tl-compact .tl-dur { font-size: 10.5px; line-height: 1.15; }
+}
+
+/* removing a person for good: the one red action in the app, kept quiet until it's armed */
+.remove-zone { padding: 14px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--k-hol) 30%, var(--line)); background: color-mix(in srgb, var(--k-hol) 5%, transparent); }
+.remove-head { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; color: var(--k-hol); }
+.remove-zone p, .remove-note { margin: 0; font-size: var(--fs-sm); }
+.btn.remove { background: var(--k-hol); color: #fff; }
+.btn.remove:disabled { background: transparent; color: var(--muted); border-color: var(--line); opacity: 1; cursor: not-allowed; }

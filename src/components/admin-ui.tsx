@@ -1,7 +1,8 @@
 'use client';
 // Super admin editors: teams (grouped by division, who leads, who is in) and people (accounts, positions, passwords).
 import { useMemo, useState, useTransition } from 'react';
-import { createPerson, createTeam, deleteTeam, updatePerson, updateTeam } from '@/app/actions';
+import Link from 'next/link';
+import { createPerson, createTeam, deleteTeam, removePerson, updatePerson, updateTeam } from '@/app/actions';
 import type { Directory } from '@/lib/data';
 import { DIVISIONS, divisionName, divisionShort, isMemberRole, personLabel, plural } from '@/lib/format';
 import type { ActionResult, Division, Role } from '@/lib/types';
@@ -224,7 +225,11 @@ function PersonRow({ u, teams, onEdit }: { u: User; teams: Team[]; onEdit: () =>
   const sameDivision = teams.filter((t) => t.division === u.division);
   return (
     <tr className={`${!u.active ? 'off' : ''}${pending ? ' busy' : ''}`}>
-      <td><span className="person-cell"><Avatar name={u.name} size={34} src={u.avatar_url} /><span><b>{u.name}</b><span className="muted">@{u.username}</span></span></span></td>
+      <td>{(() => {
+        const who = <><Avatar name={u.name} size={34} src={u.avatar_url} /><span><b>{u.name}</b><span className="muted">@{u.username}</span></span></>;
+        return u.role === 'superadmin' ? <span className="person-cell">{who}</span>
+          : <Link href={`/people/${u.id}`} className="person-cell" title={`Open ${u.name}'s profile`}>{who}</Link>;
+      })()}</td>
       <td>{u.division ? <DivisionBadge d={u.division} /> : <span className="muted">Both</span>}</td>
       <td>
         <Select label={`Position of ${u.name}`} value={positionOf(u)} disabled={pending || !u.active} minWidth={190}
@@ -311,6 +316,7 @@ function EditPerson({ u, onClose }: { u: User; onClose: () => void }) {
   const [name, setName] = useState(u.name);
   const [pw, setPw] = useState('');
   const [photo, setPhoto] = useState(false);
+  const [sure, setSure] = useState('');
   const [closing, close] = useModalClose(onClose);
   if (photo) return <AvatarEditor userId={u.id} name={u.name} current={u.avatar_url} onClose={onClose} />;
   return (
@@ -328,6 +334,20 @@ function EditPerson({ u, onClose }: { u: User; onClose: () => void }) {
         <PasswordField value={pw} onChange={setPw} />
         <button className="btn ghost" disabled={pending || pw.length < 8}><Icon name="key" size={16} />Reset password</button>
       </form>
+      <hr />
+      {/* removing is final, so it waits until they are deactivated and asks for their username */}
+      {u.active ? (
+        <p className="remove-note muted">To remove {u.name} from SYNQ for good, deactivate them first (the Active chip in their row).</p>
+      ) : (
+        <form className="stack-form remove-zone" onSubmit={(e) => { e.preventDefault(); run(() => removePerson(u.id, sure), (r) => r.ok && close()); }}>
+          <span className="remove-head"><Icon name="trash" size={16} />Remove permanently</span>
+          <p className="muted">This deletes {u.name}&rsquo;s sign-in and every record: attendance, tasks, ratings, leave and messages. It can&rsquo;t be undone. Export first if you need their history.</p>
+          <label className="field"><span>Type <b>{u.username}</b> to confirm</span>
+            <input value={sure} onChange={(e) => setSure(e.target.value)} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+          </label>
+          <button className="btn remove" disabled={pending || sure.trim().toLowerCase() !== u.username}>Remove {u.name}</button>
+        </form>
+      )}
     </Modal>
   );
 }

@@ -32,7 +32,7 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
-const APP_PAGE = /^\/(dashboard|today|team|history|people|report|leave|sprints?|clients|admin\/.+|client(?:\/.+)?)(\/|$)/;
+const APP_PAGE = /^\/(dashboard|today|team|history|people|report|leave|calendar|sprints?|clients|admin\/.+|client(?:\/.+)?)(\/|$)/;
 
 export const config = {
   matcher: ['/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$|manifest\\.webmanifest$).+)'], // .+ skips "/": the static launch page goes straight from the CDN

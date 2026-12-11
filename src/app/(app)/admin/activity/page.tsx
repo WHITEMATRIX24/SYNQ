@@ -7,7 +7,7 @@ import { Avatar, Icon, PageHead } from '@/components/views';
 export const metadata: Metadata = { title: 'Activity log' };
 
 const LABEL: Record<string, string> = {
-  'user.create': 'Added person', 'user.update': 'Changed person', 'team.create': 'Created team', 'team.rename': 'Renamed team',
+  'user.create': 'Added person', 'user.update': 'Changed person', 'user.remove': 'Removed person', 'team.create': 'Created team', 'team.rename': 'Renamed team',
   'team.lead': 'Changed lead', 'team.delete': 'Deleted team', 'task.rate': 'Changed rating', 'task.delete': 'Deleted rated task',
   'password.change': 'Changed password', 'task.react': 'CEO reaction', 'message.send': 'Sent message', 'message.team': 'Messaged a team', 'user.avatar': 'Changed picture',
   'project.create': 'Added project', 'project.update': 'Changed project', 'sprint.submit': 'Submitted claim', 'sprint.withdraw': 'Withdrew claim', 'sprint.review': 'Reviewed claim',

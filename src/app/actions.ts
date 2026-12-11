@@ -400,6 +400,24 @@ export async function updatePerson(id: string, patch: { name?: string; role?: Ro
   return ok();
 }
 
+/** Removes someone for good: their sign-in, profile, attendance, tasks, leave and messages (the tables cascade). Super admin
+ *  only, never the super admin, and only someone already deactivated, confirmed by typing their username. */
+export async function removePerson(id: string, confirmUsername: string): Promise<ActionResult> {
+  const m = await me('superadmin');
+  if (!m) return fail('Only the super admin can remove people.');
+  const u = await profileById(String(id));
+  if (!u || u.role === 'superadmin' || u.id === m.id) return fail('Person not found.');
+  if (u.active) return fail(`Deactivate ${u.name} first, then remove them.`);
+  if (str(confirmUsername).toLowerCase() !== u.username) return fail(`Type ${u.username} to confirm.`);
+  // the audit entry first, so the log keeps who was removed even though their profile goes
+  await audit(m, 'user.remove', `Removed ${u.name} (@${u.username}) and all their records`);
+  await db().storage.from('avatars').remove(Object.values(AVATAR_TYPES).map((ext) => `${u.id}.${ext}`));
+  const { error } = await db().auth.admin.deleteUser(u.id);
+  if (error) return fail(error.message);
+  refresh();
+  return ok(`${u.name} was removed`);
+}
+
 async function setLead(teamId: number, leadId: string | null) {
   if (leadId) {
     const lead = await profileById(leadId);

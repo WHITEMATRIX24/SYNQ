@@ -1,5 +1,5 @@
 'use client';
-import { useActionState, useCallback, useEffect, useLayoutEffect, useOptimistic, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from 'react';
+import { useActionState, useCallback, useId, useEffect, useLayoutEffect, useOptimistic, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { usePathname, useRouter } from 'next/navigation';
 import { addTask, changePassword, deleteTask, markMessages, noteTask, punch, rateTask, reactTask, removeAvatar, sendMessage, sendTeamMessage, setAvatar, signIn, signOut, withdrawMessage } from '@/app/actions';
@@ -52,6 +52,8 @@ function useRun() {
 export function LoginForm({ area }: { area: 'main' | 'admin' | 'intern' | 'client' }) {
   const [state, action, pending] = useActionState(signIn.bind(null, area), null);
   const user = useRef<HTMLInputElement>(null);
+  const [showPw, setShowPw] = useState(false);
+  const pwId = useId();
   // Focus the username on desktop only: on a phone it would throw the keyboard over the screen on arrival.
   useEffect(() => { if (matchMedia('(pointer: fine)').matches) user.current?.focus(); }, []);
   // A refused sign-in: no arrival animation, and the card shakes its head once.
@@ -77,10 +79,18 @@ export function LoginForm({ area }: { area: 'main' | 'admin' | 'intern' | 'clien
         <span>Username</span>
         <input ref={user} name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required />
       </label>
-      <label className="field">
-        <span>Password</span>
-        <input name="password" type="password" autoComplete="current-password" required />
-      </label>
+      {/* a div, not a label: the eye button can't sit inside the password's label */}
+      <div className="field">
+        <span><label htmlFor={pwId}>Password</label></span>
+        <span className="pw-wrap">
+          <input id={pwId} name="password" type={showPw ? 'text' : 'password'} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} required />
+          {/* mousedown kept from the button, so the cursor stays in the password while it toggles */}
+          <button type="button" className="pw-eye" onMouseDown={(e) => e.preventDefault()} onClick={() => setShowPw((v) => !v)}
+            aria-label={showPw ? 'Hide password' : 'Show password'} aria-pressed={showPw} aria-controls={pwId}>
+            <Icon name={showPw ? 'eye-off' : 'eye'} size={19} />
+          </button>
+        </span>
+      </div>
       {state && !state.ok && <p className="form-error" role="alert">{state.error}</p>}
       <button className="btn dark wide" disabled={pending} aria-busy={pending}>{pending ? <><Spinner />Signing in…</> : <>Sign in<Icon name="arrow" size={16} /></>}</button>
     </form>
