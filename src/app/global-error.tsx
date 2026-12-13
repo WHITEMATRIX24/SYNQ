@@ -17,7 +17,7 @@ export default function GlobalError({ error, retry }: { error: Error & { digest?
   useEffect(() => { console.error(error); }, [error]);
   // the person's own Synq theme when this device remembers it, else the device's colours
   let scheme = 'light dark';
-  try { if (typeof window !== 'undefined') scheme = localStorage.getItem('synq-theme') === 'dark' ? 'dark' : 'light'; } catch {}
+  try { if (typeof window !== 'undefined') { const s = localStorage.getItem('synq-theme'); if (s === 'dark' || s === 'light') scheme = s; } } catch {}
   return (
     <html lang="en" style={{ colorScheme: scheme }} suppressHydrationWarning>
       <body>

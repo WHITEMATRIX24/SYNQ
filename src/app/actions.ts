@@ -7,7 +7,7 @@ import { getClient, getClock, getMe, homeFor } from '@/lib/session';
 import { clientById, leadTeam, profileById, teamById } from '@/lib/data';
 import {
   BACKDATE, MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, addDays, addedByHand, daysBetween, divisionShort, firstName, fmtDateShort, fmtSpan, fmtTime, inr, isDate,
-  SHIFT_MAX, isBd, isDealStage, isDivision, isLeaveKind, isMemberRole, isModuleStatus, isTouchKind, dealStageLabel, isTime, isWorkerRole, kindLabel, leaveLabel, plural, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
+  SHIFT_MAX, isBd, isBlockKind, isTechLead, minText, isDealStage, isDivision, isLeaveKind, isMemberRole, isModuleStatus, isTouchKind, dealStageLabel, isTime, isWorkerRole, kindLabel, leaveLabel, plural, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
 } from '@/lib/format';
 import { usernameToEmail } from '@/lib/env';
 import type { ActionResult, ClientAccount, DayKind, Division, LeaveKind, Milestone, Profile, Project, ProjectKind, ProjectRequestStatus, RequestStatus, Role, SprintStatus, TraineeKpi } from '@/lib/types';
@@ -1606,3 +1606,102 @@ export async function dealToProject(id: number): Promise<ActionResult> {
   return ok(`${deal.company} is now a client project. Give the client access on the Clients tab.`);
 }
 
+
+/* ---------------- the tech leads' day planner ---------------- */
+// Personal: a lead only ever touches their own blocks. Not audited (it's their own diary, not a change to anyone's record).
+const planText = (e: DbErr) => (e.code === 'PGRST205' || e.code === '42P01' ? 'The day planner is not set up yet. Run the latest database migration.' : e.message);
+type BlockInput = { day?: string; starts?: number; ends?: number; title?: string; kind?: string; projectId?: number | null; note?: string | null };
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+async function planner() {
+  const m = await getMe();
+  return m && isTechLead(m) ? m : null;
+}
+/** The lead's projects, to check a block's project against. */
+const myProjectIds = async (leadId: string) =>
+  new Set(((await db().from('lead_projects').select('project_id').eq('lead_id', leadId)).data ?? []).map((r) => r.project_id as number));
+
+/** The checked row, or the reason it can't be saved; also refuses a block that overlaps another on the same day. */
+async function blockRow(m: Profile, input: BlockInput, self: number | null) {
+  const day = str(input?.day), title = str(input?.title).replace(/\s+/g, ' '), note = str(input?.note);
+  const starts = Number(input?.starts), ends = Number(input?.ends), kind = input?.kind ?? 'focus';
+  if (!DAY.test(day)) return 'Pick a day.';
+  if (new Date(day + 'T12:00:00Z').getUTCDay() === 0) return 'Sunday is off. Pick Monday to Saturday.';
+  if (!title) return 'Give it a title, like “Review the payments module”.';
+  if (title.length > 120) return 'Keep the title under 120 characters.';
+  if (note.length > 500) return 'Keep the note under 500 characters.';
+  if (!isBlockKind(kind)) return 'Pick what kind of time it is.';
+  if (!Number.isInteger(starts) || !Number.isInteger(ends) || starts < 0 || starts > 1439 || ends > 1440) return 'Pick a start and an end time.';
+  if (ends - starts < 5) return 'The end has to be at least 5 minutes after the start.';
+  const projectId = input?.projectId == null ? null : Number(input.projectId);
+  if (projectId !== null && !(await myProjectIds(m.id)).has(projectId)) return 'That project is not one of yours.';
+  let clash = db().from('plan_blocks').select('title, starts, ends').eq('owner_id', m.id).eq('day', day).lt('starts', ends).gt('ends', starts).limit(1);
+  if (self) clash = clash.neq('id', self);
+  const { data: hit, error } = await clash;
+  if (error) return planText(error);
+  if (hit?.length) return `That overlaps “${hit[0].title}” (${minText(hit[0].starts)} – ${minText(hit[0].ends)}). Move one of them.`;
+  return { day, starts, ends, title, kind, project_id: projectId, note: note || null };
+}
+
+export async function addBlock(input: BlockInput): Promise<ActionResult> {
+  const m = await planner();
+  if (!m) return fail('The day planner is for team leads.');
+  const row = await blockRow(m, input, null);
+  if (typeof row === 'string') return fail(row);
+  const { error } = await db().from('plan_blocks').insert({ ...row, owner_id: m.id });
+  if (error) return fail(planText(error));
+  refresh();
+  return ok(`Planned “${row.title}”.`);
+}
+
+export async function updateBlock(id: number, input: BlockInput): Promise<ActionResult> {
+  const m = await planner();
+  if (!m) return fail('The day planner is for team leads.');
+  if (!Number.isInteger(id)) return fail('That block is gone.');
+  const row = await blockRow(m, input, id);
+  if (typeof row === 'string') return fail(row);
+  const { data, error } = await db().from('plan_blocks').update(row).eq('id', id).eq('owner_id', m.id).select('id');
+  if (error) return fail(planText(error));
+  if (!data?.length) return fail('That block is gone. Refresh the page.');
+  refresh();
+  return ok('Saved.');
+}
+
+export async function tickBlock(id: number, done: boolean): Promise<ActionResult> {
+  const m = await planner();
+  if (!m) return fail('The day planner is for team leads.');
+  const { data, error } = await db().from('plan_blocks').update({ done: !!done }).eq('id', id).eq('owner_id', m.id).select('id');
+  if (error) return fail(planText(error));
+  if (!data?.length) return fail('That block is gone. Refresh the page.');
+  refresh();
+  return ok();
+}
+
+export async function deleteBlock(id: number): Promise<ActionResult> {
+  const m = await planner();
+  if (!m) return fail('The day planner is for team leads.');
+  const { error } = await db().from('plan_blocks').delete().eq('id', id).eq('owner_id', m.id);
+  if (error) return fail(planText(error));
+  refresh();
+  return ok('Removed from the plan.');
+}
+
+/** Copies a planned week (Monday to Saturday) onto an empty one, day for day, every block not done yet. */
+export async function copyWeek(from: string, to: string): Promise<ActionResult> {
+  const m = await planner();
+  if (!m) return fail('The day planner is for team leads.');
+  const monday = (d: string) => DAY.test(d) && new Date(d + 'T12:00:00Z').getUTCDay() === 1;
+  if (!monday(from) || !monday(to) || from === to) return fail('Pick the weeks to copy between.');
+  const [{ data: src, error }, { count }] = await Promise.all([
+    db().from('plan_blocks').select('day, starts, ends, title, kind, project_id, note').eq('owner_id', m.id).gte('day', from).lte('day', addDays(from, 5)),
+    db().from('plan_blocks').select('id', { count: 'exact', head: true }).eq('owner_id', m.id).gte('day', to).lte('day', addDays(to, 5)),
+  ]);
+  if (error) return fail(planText(error));
+  if (count) return fail('This week already has a plan. Add to it instead.');
+  if (!src?.length) return fail('Nothing to copy from that week.');
+  const shift = daysBetween(from, to) - 1; // daysBetween counts both ends
+  const { error: e2 } = await db().from('plan_blocks').insert(src.map((b) => ({ ...b, day: addDays(b.day as string, shift), owner_id: m.id, done: false })));
+  if (e2) return fail(planText(e2));
+  refresh();
+  return ok(`Copied ${src.length} block${src.length === 1 ? '' : 's'} into this week.`);
+}

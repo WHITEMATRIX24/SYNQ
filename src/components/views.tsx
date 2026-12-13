@@ -1,11 +1,12 @@
 // Presentational pieces with no client state: safe in server and client components alike.
 import Link from 'next/link';
 import { Fragment, ViewTransition, type ReactNode } from 'react';
-import { NavLink } from './nav-link';
+import { NavLink, Swipe } from './nav-link';
 import { aboutHours, addDays, divisionShort, firstName, fmtDateCaps, fmtDateLong, fmtDateShort, fmtTime, initials, kindLabel, leaveShort, minutesOfDay, personLabel, SHIFT_MAX } from '@/lib/format';
 import type { Attendance, Division, LeaveKind, ProjectKind, Role } from '@/lib/types';
 
 const PATHS: Record<string, ReactNode> = {
+  menu: <><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h10" /></>,
   grid: <><rect x="3" y="3" width="7" height="7" rx="2" /><rect x="14" y="3" width="7" height="7" rx="2" /><rect x="3" y="14" width="7" height="7" rx="2" /><rect x="14" y="14" width="7" height="7" rx="2" /></>,
   users: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5" /><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c2 .7 3.2 2.4 3.5 5.2" /></>,
   team: <><circle cx="12" cy="7" r="3" /><circle cx="5" cy="15" r="2.5" /><circle cx="19" cy="15" r="2.5" /><path d="M12 10v3M7 14l3-1.5M17 14l-3-1.5" /></>,
@@ -137,25 +138,28 @@ export function Progress({ value, label }: { value: number; label?: string }) {
 
 /** Big thin title with the date navigator underneath, like the reference "Management" header.
  *  Phones get a week strip instead of the arrows: pass date + basePath (day pages) or week (the Today page). */
-export function PageHead({ title, date, today, basePath, right, sub, keep, back, week }: {
+export function PageHead({ title, date, today, basePath, right, sub, keep, back, week, future, dots }: {
   title: string; date?: string; today?: string; basePath?: string; right?: ReactNode; sub?: ReactNode; keep?: Record<string, string | null>;
   back?: { href: string; label: string }; week?: { dots: string[]; links: Record<string, string> };
+  future?: boolean; dots?: string[]; // future: days after today open too (a planner); dots: days to mark on the week strip
 }) {
   const href = (d: string | null) => withQuery(basePath!, { ...keep, date: d === today ? null : d });
   let strip: ReactNode = null;
   if (date && basePath && today) {
-    const thisWeek = addDays(monday(date), 7) > today;
+    const max = future ? '9999-12-31' : today;
+    const lastWeek = addDays(monday(date), 7) > max, thisWeek = monday(date) === monday(today);
     const next = shiftMonth(date, 1), nextDay = addDays(date, 7);
+    const nextWeek = lastWeek ? null : href(nextDay < max ? nextDay : max);
     strip = (
-      <WeekStrip date={date} today={today} label="Choose day" to={href}
+      <WeekStrip date={date} today={today} max={max} label="Choose day" to={href} dots={dots} swipe={{ prev: href(addDays(date, -7)), next: nextWeek }}
         prev={<NavLink href={href(shiftMonth(date, -1))} aria-label={fmtDateLong(shiftMonth(date, -1))} prefetch={false} scroll={false}>{monthName(shiftMonth(date, -1))}</NavLink>}
-        next={next.slice(0, 7) <= today.slice(0, 7) ? <NavLink href={href(next < today ? next : today)} aria-label={fmtDateLong(next < today ? next : today)} prefetch={false} scroll={false}>{monthName(next)}</NavLink> : null}
+        next={next.slice(0, 7) <= max.slice(0, 7) ? <NavLink href={href(next < max ? next : max)} aria-label={fmtDateLong(next < max ? next : max)} prefetch={false} scroll={false}>{monthName(next)}</NavLink> : null}
         nav={
           <span className="wk-nav">
             {!thisWeek && <NavLink className="chip" href={href(null)} prefetch={false} scroll={false}>Today</NavLink>}
             <NavLink className="circle sm" href={href(addDays(date, -7))} aria-label="Previous week" prefetch={false} scroll={false}><Icon name="left" size={16} /></NavLink>
-            {thisWeek ? <span className="circle sm off" aria-hidden="true"><Icon name="right" size={16} /></span>
-              : <NavLink className="circle sm" href={href(nextDay < today ? nextDay : today)} aria-label="Next week" prefetch={false} scroll={false}><Icon name="right" size={16} /></NavLink>}
+            {!nextWeek ? <span className="circle sm off" aria-hidden="true"><Icon name="right" size={16} /></span>
+              : <NavLink className="circle sm" href={nextWeek} aria-label="Next week" prefetch={false} scroll={false}><Icon name="right" size={16} /></NavLink>}
           </span>
         } />
     );
@@ -172,7 +176,7 @@ export function PageHead({ title, date, today, basePath, right, sub, keep, back,
           <nav className="datenav" aria-label="Choose day">
             <span className="datenav-label">{fmtDateCaps(date)}</span>
             <NavLink className="circle sm" href={href(addDays(date, -1))} aria-label="Previous day" scroll={false}><Icon name="left" size={16} /></NavLink>
-            {date < today! ? <NavLink className="circle sm" href={href(addDays(date, 1))} aria-label="Next day" scroll={false}><Icon name="right" size={16} /></NavLink>
+            {future || date < today! ? <NavLink className="circle sm" href={href(addDays(date, 1))} aria-label="Next day" scroll={false}><Icon name="right" size={16} /></NavLink>
               : <span className="circle sm off" aria-hidden="true"><Icon name="right" size={16} /></span>}
             {date !== today && <NavLink className="chip" href={href(null)} scroll={false}>Today</NavLink>}
           </nav>
@@ -195,8 +199,9 @@ const shiftMonth = (d: string, n: number) => {
 
 /** Phone-only (CSS hides it on wider screens): the month with its neighbours faded, then the week with the
  *  chosen day as a tall ink capsule. Past days link, future days are faded and inert. */
-function WeekStrip({ date, today, label, to, dots = [], prev, next, nav }: {
-  date: string; today: string; label: string; to: (d: string) => string | null; dots?: string[]; prev: ReactNode; next?: ReactNode; nav?: ReactNode;
+function WeekStrip({ date, today, max = today, label, to, dots = [], prev, next, nav, swipe }: {
+  date: string; today: string; max?: string; label: string; to: (d: string) => string | null; dots?: string[]; prev: ReactNode; next?: ReactNode; nav?: ReactNode;
+  swipe?: { prev: string | null; next: string | null }; // a sideways swipe on the days opens the week before or after
 }) {
   const start = monday(date);
   return (
@@ -209,6 +214,7 @@ function WeekStrip({ date, today, label, to, dots = [], prev, next, nav }: {
         </div>
         {nav}
       </div>
+      <Swipe prev={swipe?.prev} next={swipe?.next} at={date}>
       <ol className="wk-days">
         {WEEKDAYS.map((wd, i) => {
           const d = addDays(start, i);
@@ -217,16 +223,17 @@ function WeekStrip({ date, today, label, to, dots = [], prev, next, nav }: {
             <span className="wk-dow">{d === today ? 'Today' : wd}</span><span className="wk-num">{Number(d.slice(8))}</span>
             {dots.includes(d) && <span className="wk-dot" aria-hidden="true" />}
           </>;
-          const link = d !== date && d <= today ? to(d) : null;
+          const link = d !== date && d <= max ? to(d) : null;
           return (
             <li key={d}>
               {d === date ? <span className="wk-day on" aria-current="date">{body}</span>
                 : link ? <NavLink className="wk-day" href={link} prefetch={false} scroll={link.includes('#')} aria-label={`${fmtDateLong(d)}${dots.includes(d) ? ', present' : ''}`}>{body}</NavLink>
-                : <span className={`wk-day${d > today ? ' off' : ''}`}>{body}</span>}
+                : <span className={`wk-day${d > max ? ' off' : ''}`}>{body}</span>}
             </li>
           );
         })}
       </ol>
+      </Swipe>
     </nav>
   );
 }

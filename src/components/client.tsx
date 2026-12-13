@@ -115,7 +115,7 @@ export function LiveClock({ tz }: { tz: string }) {
 }
 
 const THEME_BG = { light: '#e6e6e9', dark: '#09090a' } as const;
-const setThemeColor = (t: keyof typeof THEME_BG) => document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_BG[t]);
+const setThemeColor = (t: keyof typeof THEME_BG) => document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { m.setAttribute('content', THEME_BG[t]); m.removeAttribute('media'); });
 
 /** Lets a modal play its exit animation before it unmounts. */
 export function useModalClose(onClose: () => void) {
@@ -145,16 +145,21 @@ export function Modal({ title, onClose, closing = false, className = '', childre
 }
 
 type Theme = keyof typeof THEME_BG;
+/** What the person picked: a fixed theme, or "auto", the phone's own light or dark (the head script follows it live). */
+type ThemeMode = Theme | 'auto';
 const currentTheme = (): Theme => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+const savedMode = (): ThemeMode => { try { const s = localStorage.getItem('synq-theme'); return s === 'dark' || s === 'light' ? s : 'auto'; } catch { return 'auto'; } };
+const phoneTheme = (): Theme => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 
 /** Switches theme: the next one pours out of (x, y) as a circle with a soft, feathered edge while the old one sinks back. */
-function switchTheme(next: Theme, x: number, y: number) {
+function switchTheme(mode: ThemeMode, x: number, y: number) {
   const root = document.documentElement;
+  const next = mode === 'auto' ? phoneTheme() : mode;
+  try { if (mode === 'auto') localStorage.removeItem('synq-theme'); else localStorage.setItem('synq-theme', mode); } catch {}
   if (currentTheme() === next) return;
   const apply = () => {
     root.dataset.theme = next;
     setThemeColor(next);
-    try { if (next === 'dark') localStorage.setItem('synq-theme', 'dark'); else localStorage.removeItem('synq-theme'); } catch {}
   };
   if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return apply();
   const feather = 120;
@@ -217,9 +222,9 @@ export function Settings({ userId, name, role, username, avatar, pictures = true
 
 function SettingsSheet({ name, role, username, avatar, onPhoto, onClose }: { name: string; role: string; username: string; avatar: string | null; onPhoto?: () => void; onClose: () => void }) {
   const [closing, close] = useModalClose(onClose);
-  const [theme, setTheme] = useState<Theme>(currentTheme);
+  const [theme, setTheme] = useState<ThemeMode>(savedMode);
   const [pw, setPw] = useState(false);
-  const pick = (t: Theme) => (e: React.MouseEvent<HTMLButtonElement>) => {
+  const pick = (t: ThemeMode) => (e: React.MouseEvent<HTMLButtonElement>) => {
     const b = e.currentTarget.getBoundingClientRect();
     setTheme(t);
     switchTheme(t, b.left + b.width / 2, b.top + b.height / 2);
@@ -238,10 +243,12 @@ function SettingsSheet({ name, role, username, avatar, onPhoto, onClose }: { nam
       <section className="set-group">
         <h3>Appearance</h3>
         <div className="theme-pick" role="radiogroup" aria-label="Theme">
-          {(['light', 'dark'] as const).map((t) => (
+          {(['auto', 'light', 'dark'] as const).map((t) => (
             <button key={t} type="button" role="radio" aria-checked={theme === t} className={`theme-tile ${t}`} onClick={pick(t)}>
-              <span className="tile-art" aria-hidden="true"><i /><i /><i /></span>
-              <span className="tile-name">{t === 'light' ? 'Light' : 'Dark'}<span className="tile-tick"><Icon name="check" size={12} /></span></span>
+              {t === 'auto'
+                ? <span className="tile-art" aria-hidden="true"><span className="tile-half light"><i /><i /><i /></span><span className="tile-half dark"><i /><i /><i /></span></span>
+                : <span className="tile-art" aria-hidden="true"><i /><i /><i /></span>}
+              <span className="tile-name">{{ auto: 'Match phone', light: 'Light', dark: 'Dark' }[t]}<span className="tile-tick"><Icon name="check" size={12} /></span></span>
             </button>
           ))}
         </div>

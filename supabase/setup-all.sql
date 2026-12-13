@@ -615,10 +615,36 @@ alter table public.bd_touches enable row level security;
 
 notify pgrst, 'reload schema';
 
+-- ======== 20261216000000_day_planner.sql ========
+-- The tech leads' day planner: time blocks on a day (deep work, meetings, reviews, admin, breaks), each optionally on one
+-- of the lead's projects, ticked off as the day goes. A lead only ever sees and changes their own plan; the server checks.
+-- Run after 20261215000000_bd_pipeline.sql. Until it runs, the Day planner tab asks for it.
+
+create table public.plan_blocks (
+  id bigint generated always as identity primary key,
+  owner_id uuid not null references public.profiles (id) on delete cascade,
+  day date not null,
+  starts smallint not null check (starts between 0 and 1439),                  -- minutes after midnight
+  ends smallint not null check (ends <= 1440),
+  title text not null check (char_length(title) between 1 and 120),
+  kind text not null default 'focus' check (kind in ('focus', 'meeting', 'review', 'admin', 'break')),
+  project_id bigint references public.projects (id) on delete set null,
+  note text check (note is null or char_length(note) <= 500),
+  done boolean not null default false,
+  created_at timestamptz not null default now(),
+  constraint plan_blocks_span_ck check (ends - starts >= 5)
+);
+create index plan_blocks_owner_day on public.plan_blocks (owner_id, day, starts);
+
+-- Same model as every other table: the browser never reads tables directly; the server checks access.
+alter table public.plan_blocks enable row level security;
+
+notify pgrst, 'reload schema';
+
 -- ======== check ========
 -- The result should show: 20 tables, the holidays kind column, punch + company_clock functions, and the avatars bucket.
 select
-  (select count(*) from pg_tables where schemaname = 'public' and tablename in ('profiles','teams','attendance','tasks','messages','projects','lead_projects','sprints','sprint_targets','holidays','leave_requests','corrections','clients','client_projects','client_requests','project_modules','project_members','project_notes','bd_deals','bd_touches')) as tables_of_20,
+  (select count(*) from pg_tables where schemaname = 'public' and tablename in ('profiles','teams','attendance','tasks','messages','projects','lead_projects','sprints','sprint_targets','holidays','leave_requests','corrections','clients','client_projects','client_requests','project_modules','project_members','project_notes','bd_deals','bd_touches','plan_blocks')) as tables_of_21,
   (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'holidays' and column_name = 'kind') as holiday_kind_of_1,
   (select count(*) from pg_proc where proname in ('punch','company_clock')) as functions_of_2,
   (select count(*) from storage.buckets where id = 'avatars') as avatar_bucket_of_1;

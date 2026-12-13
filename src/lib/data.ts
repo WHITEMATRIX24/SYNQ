@@ -1,8 +1,8 @@
 import 'server-only';
 import { cache } from 'react';
 import { adminClient } from './supabase';
-import { BACKDATE, addDays, isLive, addedByHand, leaveOn, projectStages, sprintAfter, sprintBefore, sprintOf, workedMs } from './format';
-import type { Attendance, ClientAccount, Correction, DayKind, Deal, Division, Holiday, LeaveRequest, Message, Milestone, Profile, Project, ProjectKind, ProjectModule, ProjectRequest, Sprint, SprintTarget, Task, Team, TouchKind } from './types';
+import { BACKDATE, addDays, isLive, leaveShort, addedByHand, leaveOn, projectStages, sprintAfter, sprintBefore, sprintOf, workedMs } from './format';
+import type { Attendance, ClientAccount, Correction, DayKind, Deal, Division, Holiday, LeaveRequest, Message, Milestone, PlanBlock, Profile, Project, ProjectKind, ProjectModule, ProjectRequest, Sprint, SprintTarget, Task, Team, TouchKind } from './types';
 
 const db = () => adminClient();
 type DbError = { message: string; code?: string };
@@ -787,3 +787,47 @@ export const bizSummary = cache(async (today: string) => {
 });
 export type BizSummary = Awaited<ReturnType<typeof bizSummary>>;
 
+
+/* ---------------- the tech leads' day planner ---------------- */
+// Until migration 20261216000000_day_planner.sql runs, the planner loader is null and the Team card is hidden.
+const BLOCK_COLS = 'id, day, starts, ends, title, kind, project_id, note, done';
+export type PlanProject = { id: number; name: string; kind: ProjectKind; modules: { id: number; name: string; status: ProjectModule['status']; progress: number; due_on: string | null }[] };
+export const mondayOf = (d: string) => addDays(d, -((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7));
+
+/** One lead's working week, Monday to Saturday: its blocks, the lead's live projects with their unfinished modules (soonest due
+ *  first), what's off that week (company holidays and WFH days, the lead's own approved leave) and the last planned week before it. */
+export const planner = cache((leadId: string, mon: string) => ready(async () => {
+  type Pick = { project: { id: number; name: string; kind: ProjectKind; archived: boolean } | null };
+  const sat = addDays(mon, 5);
+  const [blocks, picks, before, company, leave] = await Promise.all([
+    all<PlanBlock>((a, b) => db().from('plan_blocks').select(BLOCK_COLS).eq('owner_id', leadId).gte('day', mon).lte('day', sat).order('day').order('starts').range(a, b) as unknown as Res<PlanBlock>),
+    all<Pick>((a, b) => db().from('lead_projects').select('project:projects(id, name, kind, archived)').eq('lead_id', leadId).order('id').range(a, b) as unknown as Res<Pick>),
+    all<{ day: string }>(() => db().from('plan_blocks').select('day').eq('owner_id', leadId).lt('day', mon).order('day', { ascending: false }).limit(1) as unknown as Res<{ day: string }>),
+    holidaysIn(mon, sat), approvedLeave([leadId], mon, sat),
+  ]);
+  const live = picks.map((p) => p.project).filter((p): p is NonNullable<Pick['project']> => !!p && !p.archived);
+  type Mod = { id: number; project_id: number; name: string; status: ProjectModule['status']; progress: number; due_on: string | null };
+  const mods = live.length ? (await soft(() => all<Mod>((a, b) => db().from('project_modules').select('id, project_id, name, status, progress, due_on')
+    .in('project_id', live.map((p) => p.id)).neq('status', 'done').order('id').range(a, b) as unknown as Res<Mod>))) ?? [] : [];
+  const soon = (x: Mod, y: Mod) => (x.due_on ?? '9999').localeCompare(y.due_on ?? '9999') || x.id - y.id;
+  const projects: PlanProject[] = live.map((p) => ({
+    id: p.id, name: p.name, kind: p.kind,
+    modules: mods.filter((m) => m.project_id === p.id).sort(soon).map(({ id, name, status, progress, due_on }) => ({ id, name, status, progress, due_on })),
+  })).sort((x, y) => (x.modules[0]?.due_on ?? '9999').localeCompare(y.modules[0]?.due_on ?? '9999') || x.name.localeCompare(y.name));
+  // what each day of the week is, if not an ordinary working day: the lead's own leave first, then the company's day
+  const off: Record<string, { label: string; away: boolean }> = {};
+  for (let i = 0; i < 6; i++) {
+    const d = addDays(mon, i);
+    const mine = leave.find((l) => l.starts_on <= d && l.ends_on >= d);
+    const day = company.find((h) => h.day === d);
+    if (mine) off[d] = { label: leaveShort(mine.kind), away: mine.kind === 'sick' || mine.kind === 'casual' };
+    else if (day) off[d] = { label: day.kind === 'wfh' ? `WFH · ${day.name}` : day.name, away: day.kind !== 'wfh' };
+  }
+  return { blocks, projects, off, copyFrom: before[0] ? mondayOf(before[0].day) : null };
+}));
+export type Planner = NonNullable<Awaited<ReturnType<typeof planner>>>;
+
+/** A lead's blocks for one day, for the Team page card. [] before the migration. */
+export const dayBlocks = cache(async (leadId: string, day: string) =>
+  (await soft(() => all<PlanBlock & { project: { name: string } | null }>((a, b) => db().from('plan_blocks').select(`${BLOCK_COLS}, project:projects(name)`)
+    .eq('owner_id', leadId).eq('day', day).order('starts').range(a, b) as unknown as Res<PlanBlock & { project: { name: string } | null }>))) ?? []);

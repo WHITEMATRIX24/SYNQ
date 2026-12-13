@@ -1,6 +1,6 @@
 // Pure helpers shared by server and client components. Every time is formatted in the company timezone
 // passed in, so server and browser render identical text.
-import type { DayKind, DealStage, Division, Holiday, LeaveKind, Milestone, ModuleStatus, ProjectKind, RequestStatus, Role, SprintStatus, Task, TouchKind, TraineeKpi } from './types';
+import type { BlockKind, DayKind, DealStage, Division, Holiday, LeaveKind, Milestone, ModuleStatus, ProjectKind, RequestStatus, Role, SprintStatus, Task, TouchKind, TraineeKpi } from './types';
 
 export const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 export const isDate = (s: unknown): s is string =>
@@ -269,3 +269,19 @@ if (process.env.NODE_ENV !== 'production') {
   console.assert(s3.percent === 100 && s3.current === null && s3.steps.length === 5 && s3.steps[4].on === '2026-11-30' && s3.steps[2].state === 'done', 'stages: live, earliest date');
   console.assert(s4.percent === 0 && s4.current === 'mvp' && deliverableLabel('other') === 'Milestone' && deliverableLabel('uat_fix') === 'UAT fixes', 'stages: other milestones move no stage');
 }
+
+/* ---------------- the tech leads' day planner ---------------- */
+/** A team lead outside Business Development: the one who plans their day across projects. */
+export const isTechLead = (p: { role: Role; division: Division | null }) => p.role === 'lead' && p.division !== 'bd';
+export const BLOCK_KINDS: BlockKind[] = ['focus', 'meeting', 'review', 'admin', 'break'];
+export const isBlockKind = (v: unknown): v is BlockKind => BLOCK_KINDS.includes(v as BlockKind);
+export const blockLabel = (k: BlockKind) => ({ focus: 'Deep work', meeting: 'Meeting', review: 'Review', admin: 'Admin', break: 'Break' })[k];
+/** 570 → "9:30 AM"; 1440 → "12:00 AM" (midnight, the end of the day). */
+export const minText = (m: number) => {
+  const h = Math.floor(m / 60) % 24, mm = m % 60;
+  return `${h % 12 || 12}:${String(mm).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
+/** 95 → "1 h 35 m"; 60 → "1 h"; 25 → "25 m". */
+export const minDur = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} m` : ''}` : `${m} m`);
+export const minHhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+export const toMin = (v: string) => { const [h, m] = v.split(':').map(Number); return h * 60 + m; };

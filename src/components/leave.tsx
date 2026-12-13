@@ -7,7 +7,7 @@ import {
 import type { LeaveKind, Profile, RequestStatus } from '@/lib/types';
 import { DayDetails, type DayInfo } from './day-details';
 import { CancelRequest, Decide, FixForm, HolidayList, HolidayManager, LeaveForm, WfhForPeople, type OpenDay } from './leave-ui';
-import { NavLink } from './nav-link';
+import { NavLink, Swipe } from './nav-link';
 import { Avatar, Icon, PageHead, withQuery } from './views';
 
 const span = fmtSpan;
@@ -95,7 +95,7 @@ export function LeaveView({ desk, me, today, tz, fix, approver }: { desk: LeaveD
 
       {worker && (
         <div className="grid-msg leave-forms">
-          <section className="card">
+          <section className="card" id="apply">
             <div className="card-head"><h2>Ask for time off</h2><span className="muted">Leave or WFH</span></div>
             <LeaveForm today={today} approver={approver} />
           </section>
@@ -206,6 +206,7 @@ function Calendar({ desk, month, today, me }: { desk: LeaveDesk; month: string; 
         </span>
       </div>
       <DayDetails days={info}>
+      <Swipe prev={withQuery('/calendar', { m: prev })} next={withQuery('/calendar', { m: next })} at={month}>
       <div className="cal">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <span key={d} className="cal-dow" aria-hidden="true">{d}</span>)}
         {cells.map((d, i) => {
@@ -237,6 +238,7 @@ function Calendar({ desk, month, today, me }: { desk: LeaveDesk; month: string; 
           );
         })}
       </div>
+      </Swipe>
       </DayDetails>
       {(away.length > 0 || runs.length > 0) && (
         <ul className="cal-list">

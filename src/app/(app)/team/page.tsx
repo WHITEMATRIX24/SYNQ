@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
-import { followUps, myModules, pipeline, approvedLeave, attendanceFor, currentAttendance, holidaysIn, leadTeam, missedPunchOut, openMessages, pendingFor, tasksFor, teamMembers, wfhDaysIn } from '@/lib/data';
-import { isBd, addDays, attLine, avgRating, fmtDateShort, isDate, leaveLabel, leaveOn, plural, workedMs } from '@/lib/format';
+import { dayBlocks, followUps, myModules, pipeline, approvedLeave, attendanceFor, currentAttendance, holidaysIn, leadTeam, missedPunchOut, openMessages, pendingFor, tasksFor, teamMembers, wfhDaysIn } from '@/lib/data';
+import { isBd, isTechLead, addDays, attLine, avgRating, fmtDateShort, isDate, leaveLabel, leaveOn, plural, workedMs } from '@/lib/format';
 import { InboxCard, MessageComposer, RateQueue, TaskBoard } from '@/components/client';
 import { FollowUps, PipelineGlance } from '@/components/biz';
 import { MyModules } from '@/components/project-ui';
+import { TodayPlan } from '@/components/planner-ui';
 import { Avatar, DayChecklist, DivisionBadge, Icon, PageHead, RoleChip, RoleGuide, Stars, Timeline, dayLabel, rating } from '@/components/views';
 
 export const metadata: Metadata = { title: 'My team' };
@@ -23,7 +24,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
   // Two weeks of the team's tasks feed the rating queue; the last 7 days feed the weekly summary.
   const bd = isBd(me);
-  const [mods, pipe, due] = await Promise.all([myModules(me.id), bd ? pipeline(today) : null, bd ? followUps(ids, today) : []]);
+  const [mods, pipe, due, plan] = await Promise.all([myModules(me.id), bd ? pipeline(today) : null, bd ? followUps(ids, today) : [], isTechLead(me) ? dayBlocks(me.id, today) : null]);
   const [tasks, att, missed, recent, att7, leave, company, pending] = await Promise.all([
     tasksFor(ids, date, date), attendanceFor(ids, date, date), missedPunchOut(me.id, today, cur?.id),
     memberIds.length ? tasksFor(memberIds, addDays(today, -13), today) : [], memberIds.length ? attendanceFor(memberIds, week[0], today) : [],
@@ -56,6 +57,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
       {missed && <Link className="banner link" href={`/leave?fix=${missed}#fix`}><Icon name="clock" size={16} />You did not punch out on {fmtDateShort(missed)}. Ask for a correction<Icon name="arrow" size={16} /></Link>}
 
       <InboxCard items={inbox} />
+      {plan && <TodayPlan blocks={plan} tz={tz} />}
       {/* a BD lead watches the team's deals; anyone in charge of modules updates them here */}
       {bd && pipe && <><PipelineGlance stats={pipe.stats} link /><FollowUps deals={due} today={today} title="Team follow-ups" showOwner /></>}
       {mods.length > 0 && <MyModules modules={mods} today={today} />}

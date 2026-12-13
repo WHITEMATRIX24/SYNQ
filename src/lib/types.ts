@@ -209,3 +209,17 @@ export interface Deal {
   updated_at: string;
 }
 
+
+/* ---------------- the tech leads' day planner ---------------- */
+export type BlockKind = 'focus' | 'meeting' | 'review' | 'admin' | 'break';
+export interface PlanBlock {
+  id: number;
+  day: string;
+  starts: number; // minutes after midnight
+  ends: number;
+  title: string;
+  kind: BlockKind;
+  project_id: number | null;
+  note: string | null;
+  done: boolean;
+}
