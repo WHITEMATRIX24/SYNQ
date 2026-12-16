@@ -1,11 +1,24 @@
 'use client';
 // The client portal's two interactive bits: asking for a project, and taking a waiting request back.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { requestProject, withdrawRequest } from '@/app/actions';
 import { Spinner } from './client';
 import { DateField } from './pickers';
 import { useRun } from './sprint-ui';
 import { Icon } from './views';
+
+/** Pick up assignments and progress changes made in another staff session. */
+export function WorkDataRefresh() {
+  const router = useRouter();
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine && !document.activeElement?.matches('input, textarea, select, [contenteditable="true"]')) router.refresh();
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [router]);
+  return null;
+}
 
 export function RequestForm({ today }: { today: string }) {
   const [pending, run] = useRun();

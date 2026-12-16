@@ -1,6 +1,9 @@
 import 'server-only';
 import { cache } from 'react';
 import { adminClient } from './supabase';
+import { assignedProjectModules, isPhase, type WorkOwner } from './project-assignment';
+import { canRecordTeamWork } from './project-permissions';
+import { summarizeTeamProgress } from './team-progress';
 import { BACKDATE, addDays, isLive, leaveShort, addedByHand, leaveOn, projectStages, sprintAfter, sprintBefore, sprintOf, workedMs } from './format';
 import type { Attendance, ClientAccount, Correction, DayKind, Deal, Division, Holiday, LeaveRequest, Message, Milestone, PlanBlock, Profile, Project, ProjectKind, ProjectModule, ProjectRequest, Sprint, SprintTarget, Task, Team, TouchKind } from './types';
 
@@ -588,21 +591,64 @@ export const projectDesk = cache((projectId: number, viewer: Profile) => ready(a
       .eq('project_id', projectId).order('id').range(a, b) as unknown as Res<LeadLink>),
     soft(() => all<{ client: { name: string; company: string; active: boolean } | null }>((a, b) => db().from('client_projects').select('client:clients(name, company, active)')
       .eq('project_id', projectId).order('id').range(a, b) as unknown as Res<{ client: { name: string; company: string; active: boolean } | null }>)),
-    all<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url'>>((a, b) => db().from('profiles').select('id, name, role, avatar_url').eq('active', true).neq('role', 'superadmin')
-      .order('name').range(a, b) as unknown as Res<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url'>>),
+    all<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url' | 'team_id'>>((a, b) => db().from('profiles').select('id, name, role, avatar_url, team_id').eq('active', true).neq('role', 'superadmin')
+      .order('name').range(a, b) as unknown as Res<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url' | 'team_id'>>),
   ]);
   const leads = leadRows.filter((l) => l.lead?.active).map((l) => l.lead!);
   const boss = viewer.role === 'admin' || viewer.role === 'superadmin';
   if (!project || (!boss && !leads.some((l) => l.id === viewer.id))) return null;
   const parts = await projectParts([projectId]);
+  const ownTeam = viewer.role === 'lead' ? await leadTeam(viewer.id) : null;
   return {
     project, leads, ready: parts.ready, ...partsOf(projectId, parts, leads, viewer.id),
     members: parts.members.filter((m) => m.person?.active).map((m) => ({ id: m.person!.id, role: m.role })),
     clients: (follows ?? []).flatMap((f) => (f.client?.active ? [`${f.client.name} (${f.client.company})`] : [])),
-    people,
+    people: boss ? people : people.filter((u) => u.id === viewer.id || (ownTeam && u.team_id === ownTeam.id && ['employee', 'intern'].includes(u.role))),
   };
 }));
 export type ProjectDesk = NonNullable<Awaited<ReturnType<typeof projectDesk>>>;
+
+/** Staff workspaces: members can report only on projects run by their current active team lead. */
+export const staffProjects = cache(async (viewer: Profile) => {
+  if (!viewer.active || !['lead', 'employee', 'intern'].includes(viewer.role)) return [];
+  const team = viewer.role === 'lead' ? null : viewer.team_id ? await teamById(viewer.team_id) : null;
+  const leadId = viewer.role === 'lead' ? viewer.id : team?.lead_id;
+  if (!leadId) return [];
+  const lead = await profileById(leadId);
+  if (!lead?.active || lead.role !== 'lead') return [];
+  type Row = { project: { id: number; name: string; archived: boolean } | null };
+  const rows = await all<Row>((a, b) => db().from('lead_projects').select('project:projects(id, name, archived)')
+    .eq('lead_id', leadId).order('id').range(a, b) as unknown as Res<Row>);
+  return rows.flatMap((r) => r.project && !r.project.archived && (viewer.role === 'lead' || canRecordTeamWork(viewer, team, [leadId])) ? [{ id: r.project.id, name: r.project.name }] : []);
+});
+
+export const workerProjectDesk = cache(async (projectId: number, viewer: Profile) => {
+  if (!['employee', 'intern'].includes(viewer.role)) return null;
+  const project = (await staffProjects(viewer)).find((p) => p.id === projectId);
+  if (!project) return null;
+  const parts = await projectParts([projectId]);
+  const view = partsOf(projectId, parts, [], viewer.id);
+  return { project, ready: parts.ready, modules: view.modules.filter((m) => m.owner?.id === viewer.id),
+    phases: view.modules.filter((m) => /^Phase\s+\d+\s*[-–:]/i.test(m.name)).map((m) => ({ id: m.id, name: m.name })),
+    notes: view.notes.filter((n) => n.mine && n.body.startsWith('Work update:')) };
+});
+
+/** The lead's view uses the same saved tasks as member workspaces and client progress. */
+export const leadProjectProgress = cache(async (viewer: Profile, today: string, projectId?: number) => {
+  if (!viewer.active || viewer.role !== 'lead') return null;
+  const [projects, team] = await Promise.all([staffProjects(viewer), leadTeam(viewer.id)]);
+  const selected = projectId == null ? projects : projects.filter((p) => p.id === projectId);
+  const members = team ? await teamMembers(team.id) : [];
+  const parts = await projectParts(selected.map((p) => p.id));
+  const memberIds = new Set(members.map((m) => m.id));
+  const tasks = parts.modules.filter((m) => !isPhase(m.name) && m.owner?.active && memberIds.has(m.owner.id)).map((m) => ({
+    id: m.id, projectId: m.project_id, projectName: selected.find((p) => p.id === m.project_id)!.name,
+    name: m.name, ownerId: m.owner!.id, ownerName: m.owner!.name, status: m.status, progress: m.progress, due_on: m.due_on, updated_at: m.updated_at,
+  }));
+  return { ready: parts.ready, ...summarizeTeamProgress(tasks, today), tasks,
+    members: members.map((m) => ({ id: m.id, name: m.name, ...summarizeTeamProgress(tasks.filter((t) => t.ownerId === m.id), today) })) };
+});
+export type LeadProjectProgress = NonNullable<Awaited<ReturnType<typeof leadProjectProgress>>>;
 
 /* ---------------- client portal ---------------- */
 // Until migration 20261213000000_client_portal.sql runs there are no client tables: nobody is a client, and the Clients tab
@@ -618,7 +664,7 @@ export const clientById = cache(async (id: string): Promise<ClientAccount | null
   return data as ClientAccount | null;
 });
 
-type PortalTarget = Pick<SprintTarget, 'id' | 'project_id' | 'milestone' | 'title' | 'done_on'> & { sprint: { starts_on: string } | null };
+type PortalTarget = Pick<SprintTarget, 'id' | 'project_id' | 'milestone' | 'title' | 'done_on'> & { sprint: { starts_on: string; lead_id: string } | null };
 type LeadLink = { project_id: number; lead: { id: string; name: string; avatar_url: string | null; active: boolean } | null };
 export type PlannedItem = { id: number; title: string; milestone: Milestone };
 
@@ -634,24 +680,41 @@ export const clientPortal = cache((clientId: string, today: string) => ready(asy
     all<Project>((a, b) => db().from('projects').select('id, name, kind, client, archived, created_by').in('id', ids).order('name').range(a, b) as unknown as Res<Project>),
     all<LeadLink>((a, b) => db().from('lead_projects').select('project_id, lead:profiles!lead_projects_lead_id_fkey(id, name, avatar_url, active)')
       .in('project_id', ids).order('id').range(a, b) as unknown as Res<LeadLink>),
-    all<PortalTarget>((a, b) => db().from('sprint_targets').select('id, project_id, milestone, title, done_on, sprint:sprints(starts_on)')
+    all<PortalTarget>((a, b) => db().from('sprint_targets').select('id, project_id, milestone, title, done_on, sprint:sprints(starts_on, lead_id)')
       .in('project_id', ids).order('id').range(a, b) as unknown as Res<PortalTarget>),
   ]) : [[], [], []];
   const parts = await projectParts(ids);
+  const leadIds = [...new Set(leads.flatMap((l) => l.lead?.active ? [l.lead.id] : []))];
+  const teams = leadIds.length ? await all<Pick<Team, 'id' | 'lead_id'>>((a, b) => db().from('teams').select('id, lead_id')
+    .in('lead_id', leadIds).order('id').range(a, b) as unknown as Res<Pick<Team, 'id' | 'lead_id'>>) : [];
+  const teamPeople = teams.length ? await all<Pick<Profile, 'id' | 'name' | 'team_id'>>((a, b) => db().from('profiles').select('id, name, team_id')
+    .in('team_id', teams.map((t) => t.id)).eq('active', true).in('role', ['employee', 'intern']).order('name').range(a, b) as unknown as Res<Pick<Profile, 'id' | 'name' | 'team_id'>>) : [];
   const now = sprintOf(today).start, next = sprintAfter(now);
   return {
     sprints: { now, next },
     projects: projects.sort((a, b) => Number(a.archived) - Number(b.archived)).map((p) => {
-      const mine = targets.filter((t) => t.project_id === p.id);
+      const myLeads = leads.filter((l) => l.project_id === p.id && l.lead?.active).map((l) => l.lead!);
+      const projectLeadIds = new Set(myLeads.map((l) => l.id));
+      const mine = targets.filter((t) => t.project_id === p.id && t.sprint && projectLeadIds.has(t.sprint.lead_id));
       // a target two leads both set (or one carried into the next sprint) is listed once
       const planned = (start: string) => [...new Map(mine.filter((t) => !t.done_on && t.sprint?.starts_on === start)
         .map((t): [string, PlannedItem] => [`${t.milestone}:${t.title.trim().toLowerCase()}`, { id: t.id, title: t.title, milestone: t.milestone }])).values()];
-      const myLeads = leads.filter((l) => l.project_id === p.id && l.lead?.active).map((l) => l.lead!);
+      const teamIds = new Set(teams.filter((t) => t.lead_id && projectLeadIds.has(t.lead_id)).map((t) => t.id));
+      const workOwners: WorkOwner[] = [...myLeads.map((l) => ({ id: l.id, name: l.name, lead: true })),
+        ...teamPeople.filter((u) => u.team_id && teamIds.has(u.team_id)).map((u) => ({ id: u.id, name: u.name, lead: false }))];
+      const projectParts = partsOf(p.id, parts, myLeads, clientId);
+      const scopedModules = assignedProjectModules(projectParts.modules, workOwners);
+      const allowedOwners = new Set(workOwners.map((o) => o.id));
       return {
         id: p.id, name: p.name, archived: p.archived,
         stages: projectStages(mine),
+        targets: mine.map(({ id, title, milestone, done_on, sprint }) => ({ id, title, milestone, done_on, owner: myLeads.find((l) => l.id === sprint?.lead_id)! })),
         leads: myLeads.map((l) => ({ name: l.name, avatar_url: l.avatar_url })),
-        ...partsOf(p.id, parts, myLeads, clientId),
+        ...projectParts,
+        modules: scopedModules,
+        team: projectParts.team.filter((person) => allowedOwners.has(person.id)).map((person) => ({ ...person,
+          owns: scopedModules.filter((module) => module.owner?.id === person.id).map((module) => module.name) })),
+        workOwners,
         delivered: mine.filter((t) => t.done_on).map((t) => ({ id: t.id, title: t.title, milestone: t.milestone, done_on: t.done_on as string }))
           .sort((a, b) => b.done_on.localeCompare(a.done_on) || b.id - a.id),
         planned: { now: planned(now), next: planned(next) },

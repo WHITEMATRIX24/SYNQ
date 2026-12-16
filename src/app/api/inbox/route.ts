@@ -1,4 +1,4 @@
-// Unseen CEO messages for the signed-in lead or employee. Polled by the pop-up notifier.
+// Unseen manager, project and attendance notifications for the signed-in staff member.
 import { getMe } from '@/lib/session';
 import { openMessages } from '@/lib/data';
 import { isWorkerRole } from '@/lib/format';
