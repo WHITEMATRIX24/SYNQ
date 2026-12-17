@@ -4,13 +4,10 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { adminClient, passwordCheckClient, userClient } from '@/lib/supabase';
 import { getClient, getClock, getMe, homeFor } from '@/lib/session';
-import { clientById, leadProjectProgress, leadTeam, profileById, teamById, workerProjectDesk } from '@/lib/data';
-import { canAssignTeamTask } from '@/lib/project-permissions';
-import { isPhase } from '@/lib/project-assignment';
-import { notificationRecipients, taskProgressChanged } from '@/lib/team-progress';
+import { clientById, leadTeam, profileById, teamById } from '@/lib/data';
 import {
   BACKDATE, MILESTONES, PROJECT_KINDS, SPRINT_CAP, TRAINEE_KPIS, addDays, addedByHand, daysBetween, divisionShort, firstName, fmtDateShort, fmtSpan, fmtTime, inr, isDate,
-  SHIFT_MAX, isBd, isBlockKind, isTechLead, minText, isDealStage, isDivision, isLeaveKind, isMemberRole, isModuleStatus, isTouchKind, dealStageLabel, isTime, isWorkerRole, kindLabel, leaveLabel, moduleLabel, plural, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
+  SHIFT_MAX, isBd, isBlockKind, isTechLead, minText, isDealStage, isDivision, isLeaveKind, isMemberRole, isModuleStatus, isTouchKind, dealStageLabel, isTime, isWorkerRole, kindLabel, leaveLabel, plural, sprintAfter, sprintName, sprintOf, sprintRange, zonedIso,
 } from '@/lib/format';
 import { usernameToEmail } from '@/lib/env';
 import type { ActionResult, ClientAccount, DayKind, Division, LeaveKind, Milestone, Profile, Project, ProjectKind, ProjectRequestStatus, RequestStatus, Role, SprintStatus, TraineeKpi } from '@/lib/types';
@@ -29,57 +26,6 @@ async function audit(actor: Profile, action: string, detail: string) {
 /** A client did it: clients have no profile, so the entry names them in its detail (the log shows them as a client). */
 async function auditClient(c: ClientAccount, action: `client.${string}`, detail: string) {
   await db().from('audit').insert({ actor_id: null, action, detail: `${c.name} (${c.company}) ${detail}` });
-}
-
-type NotificationTask = { name: string; status: string; progress: number; due_on?: string | null };
-async function notifyProjectTask(actor: Profile, project: { id: number; name: string }, task: NotificationTask, summary: string, assignedOwnerId?: string | null) {
-  if (isPhase(task.name)) return true;
-  try {
-    const { data, error } = await db().from('lead_projects').select('lead:profiles!lead_projects_lead_id_fkey(id, active, role)').eq('project_id', project.id);
-    if (error) return false;
-    const rows = data as unknown as { lead: { id: string; active: boolean; role: string } | null }[];
-    const owner = assignedOwnerId ? await profileById(assignedOwnerId) : null;
-    const recipients = notificationRecipients(actor.id, (rows ?? []).flatMap((r) => r.lead?.active && r.lead.role === 'lead' ? [r.lead.id] : []), owner?.active ? owner.id : null);
-    if (!recipients.length) return true;
-    const body = `${project.name}: ${actor.name} ${summary}\n${task.name}\n${moduleLabel(task.status as Parameters<typeof moduleLabel>[0])} · ${task.progress}%${task.due_on ? ` · Due ${task.due_on}` : ''}`.slice(0, 1000);
-    const result = await db().from('messages').insert(recipients.map((to_id) => ({ to_id, from_id: actor.id, kind: 'note', body })));
-    return !result.error;
-  } catch { return false; }
-}
-
-async function notifyTeamPresence(actor: Profile, action: 'in' | 'out', at: string) {
-  if (!actor.team_id || !['employee', 'intern'].includes(actor.role)) return true;
-  try {
-    const team = await teamById(actor.team_id);
-    const lead = team?.lead_id ? await profileById(team.lead_id) : null;
-    if (!lead?.active || lead.role !== 'lead') return true;
-    const { error } = await db().from('messages').insert({ to_id: lead.id, from_id: actor.id, kind: 'note', body: `${actor.name} punched ${action} at ${at}. View My team for attendance and task progress.` });
-    return !error;
-  } catch { return false; }
-}
-
-const progressChecks = new Map<string, Promise<ActionResult>>();
-/** An authenticated lead gets a pending/overdue digest while using the app; normal polls do not repeat it. */
-export async function checkTeamProgressAlerts(): Promise<ActionResult> {
-  const actor = await me('lead');
-  if (!actor) return ok();
-  const { today } = await getClock();
-  const key = `${actor.id}:${today}`;
-  const existing = progressChecks.get(key);
-  if (existing) return existing;
-  const check = (async () => {
-    const prefix = `Team progress check ${today}:`;
-    const { data, error } = await db().from('messages').select('id').eq('to_id', actor.id).is('from_id', null).like('body', `${prefix}%`).limit(1);
-    if (error) return fail('Unable to check progress notifications.');
-    if (data?.length) return ok();
-    const progress = await leadProjectProgress(actor, today);
-    if (!progress || !(progress.pending || progress.overdue || progress.held || progress.testing)) return ok();
-    const body = `${prefix}\n${progress.percent}% complete · ${progress.completed}/${progress.total} tasks done.\n${progress.working} in progress, ${progress.pending} not started, ${progress.testing} testing, ${progress.held} on hold, ${progress.overdue} overdue.\nOpen My team → Team project progress to review assignments and deadlines.`;
-    const result = await db().from('messages').insert({ to_id: actor.id, from_id: null, kind: 'note', body });
-    return result.error ? fail('Unable to deliver the progress notification.') : ok();
-  })();
-  progressChecks.set(key, check);
-  try { return await check; } finally { progressChecks.delete(key); }
 }
 async function isLeadOf(actor: Profile, target: Profile | null) {
   if (actor.role !== 'lead' || !target || !isMemberRole(target.role) || target.team_id == null) return false;
@@ -165,9 +111,7 @@ export async function punch(action: 'in' | 'out'): Promise<ActionResult> {
   const second = !!data.punch_in_2; // a team lead's second shift
   const at = action === 'in' ? (data.punch_in_2 ?? data.punch_in) : (data.punch_out_2 ?? data.punch_out);
   const t = new Date(at).toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
-  const notified = await notifyTeamPresence(m, action, t);
-  const message = action === 'in' ? (second ? `Punched in again at ${t}.` : `Punched in at ${t}. Have a great day!`) : `Punched out at ${t}.`;
-  return ok(message + (notified ? '' : ' Saved, but the lead notification could not be delivered.'));
+  return ok(action === 'in' ? (second ? `Punched in again at ${t}.` : `Punched in at ${t}. Have a great day!`) : `Punched out at ${t}.`);
 }
 
 /* ---------------- tasks ---------------- */
@@ -1318,10 +1262,9 @@ async function runProject(projectId: unknown): Promise<{ m: Profile; p: { id: nu
   if (!m) return 'Only the project’s leads, the CEO and the super admin can change this.';
   const id = Number(projectId);
   if (!Number.isInteger(id)) return 'Project not found.';
-  const { data: p, error } = await db().from('projects').select('id, name, archived').eq('id', id).maybeSingle();
+  const { data: p, error } = await db().from('projects').select('id, name').eq('id', id).maybeSingle();
   if (error) return error.message;
   if (!p) return 'Project not found.';
-  if (p.archived) return 'Archived projects cannot be changed.';
   if (m.role === 'lead') {
     const { data: pick, error: e } = await db().from('lead_projects').select('id').eq('lead_id', m.id).eq('project_id', id).maybeSingle();
     if (e) return e.message;
@@ -1329,27 +1272,6 @@ async function runProject(projectId: unknown): Promise<{ m: Profile; p: { id: nu
   }
   return { m, p };
 }
-/** Management assigns active project leads; clients and other staff cannot change assignments. */
-export async function assignProjectLead(projectId: number, leadId: string, assigned: boolean): Promise<ActionResult> {
-  const m = await me('admin', 'superadmin');
-  if (!m) return fail('Only the CEO or the super admin can assign project leads.');
-  if (!Number.isInteger(projectId) || typeof leadId !== 'string' || typeof assigned !== 'boolean') return fail('Choose a project and team lead.');
-  const [{ data: p, error }, lead] = await Promise.all([
-    db().from('projects').select('id, name, archived').eq('id', projectId).maybeSingle(),
-    profileById(leadId),
-  ]);
-  if (error) return fail(dbText(error));
-  if (!p || p.archived) return fail('Choose an active project.');
-  if (!lead || lead.role !== 'lead' || (assigned && !lead.active)) return fail('Choose an active team lead.');
-  const result = assigned
-    ? await db().from('lead_projects').upsert({ project_id: p.id, lead_id: lead.id }, { onConflict: 'lead_id,project_id', ignoreDuplicates: true })
-    : await db().from('lead_projects').delete().eq('project_id', p.id).eq('lead_id', lead.id);
-  if (result.error) return fail(dbText(result.error));
-  await audit(m, 'project.lead', `${p.name}: ${assigned ? 'assigned' : 'removed'} team lead ${lead.name}`);
-  refresh();
-  return ok(assigned ? 'Team lead assigned' : 'Team lead removed');
-}
-
 /** Someone who can be put in charge or on the team: an active member of staff (not the super admin). */
 async function staffer(id: unknown) {
   const u = id ? await profileById(String(id)) : null;
@@ -1393,26 +1315,21 @@ async function moduleRow(input: ModuleInput, creating: boolean): Promise<Record<
 export async function addModule(projectId: number, input: ModuleInput): Promise<ActionResult> {
   const run = await runProject(projectId);
   if (typeof run === 'string') return fail(run);
-  if (input?.ownerId) {
-    const owner = await profileById(input.ownerId);
-    if (!owner || !canAssignTeamTask(run.m, owner, run.m.role === 'lead' ? await leadTeam(run.m.id) : null)) return fail('Choose a member of your team.');
-  }
   const row = await moduleRow(input ?? {}, true);
   if (typeof row === 'string') return fail(row);
   const { count, error: e } = await db().from('project_modules').select('id', { count: 'exact', head: true }).eq('project_id', run.p.id);
   if (e) return fail(modText(e));
   if ((count ?? 0) >= 60) return fail('A project can have up to 60 modules.');
-  const { data: saved, error } = await db().from('project_modules').insert({ ...row, project_id: run.p.id, created_by: run.m.id }).select('name, status, progress, due_on, owner_id').single();
+  const { error } = await db().from('project_modules').insert({ ...row, project_id: run.p.id, created_by: run.m.id });
   if (error) return fail(modText(error));
   await audit(run.m, 'project.module', `${run.p.name}: added module “${row.name}”`);
-  const notified = await notifyProjectTask(run.m, run.p, saved, 'added a task.', saved.owner_id);
   refresh();
-  return ok(notified ? 'Task added' : 'Task added; notification delivery failed.');
+  return ok('Module added');
 }
 
 /** Changes a module. A module marked done is at 100%. The person in charge may move its status and progress themselves. */
 export async function updateModule(id: number, patch: ModuleInput): Promise<ActionResult> {
-  const { data: mod, error: e } = await db().from('project_modules').select('id, project_id, name, status, progress, owner_id, due_on').eq('id', Number(id)).maybeSingle();
+  const { data: mod, error: e } = await db().from('project_modules').select('id, project_id, name, status, owner_id').eq('id', Number(id)).maybeSingle();
   if (e) return fail(modText(e));
   if (!mod) return fail('Module not found.');
   let run = await runProject(mod.project_id);
@@ -1420,76 +1337,20 @@ export async function updateModule(id: number, patch: ModuleInput): Promise<Acti
     const m = await getMe();
     const own = !!m && mod.owner_id === m.id && Object.keys(patch ?? {}).every((k) => k === 'status' || k === 'progress');
     if (!own) return fail(run);
-    if (m && ['employee', 'intern'].includes(m.role) && !(await workerProjectDesk(mod.project_id, m))) return fail('This project is not available to your team.');
-    const { data: p } = await db().from('projects').select('id, name, archived').eq('id', mod.project_id).maybeSingle();
+    const { data: p } = await db().from('projects').select('id, name').eq('id', mod.project_id).maybeSingle();
     if (!p) return fail('Project not found.');
-    if (p.archived) return fail('Archived projects cannot be changed.');
     run = { m: m!, p };
-  }
-  if (patch?.ownerId) {
-    const owner = await profileById(patch.ownerId);
-    if (!owner || !canAssignTeamTask(run.m, owner, run.m.role === 'lead' ? await leadTeam(run.m.id) : null)) return fail('Choose a member of your team.');
   }
   const row = await moduleRow(patch ?? {}, false);
   if (typeof row === 'string') return fail(row);
   if (!Object.keys(row).length) return ok();
   // leaving "done" by sliding progress back down also leaves the status
   if (row.progress !== undefined && row.progress !== 100 && row.status === undefined && mod.status === 'done') row.status = 'testing';
-  let mutation = db().from('project_modules').update({ ...row, updated_at: new Date().toISOString() }).eq('id', mod.id);
-  if (['employee', 'intern'].includes(run.m.role)) mutation = mutation.eq('owner_id', run.m.id);
-  const { data: saved, error } = await mutation.select('name, status, progress, due_on, owner_id').maybeSingle();
+  const { error } = await db().from('project_modules').update({ ...row, updated_at: new Date().toISOString() }).eq('id', mod.id);
   if (error) return fail(modText(error));
-  if (!saved) return fail('This assignment changed. Refresh and try again.');
   if (row.status !== undefined && row.status !== mod.status) await audit(run.m, 'project.module', `${run.p.name}: “${mod.name}” is now ${row.status}`);
-  const notified = taskProgressChanged(mod, saved) ? await notifyProjectTask(run.m, run.p, saved, 'updated task progress.', saved.owner_id !== mod.owner_id ? saved.owner_id : null) : true;
   refresh();
-  return ok((row.status === 'done' && mod.status !== 'done' ? `${mod.name} is done` : 'Task saved') + (notified ? '' : '; notification delivery failed.'));
-}
-
-/** Members record project work for themselves; assignment and reassignment remain with project managers. */
-export async function recordProjectWork(input: { projectId: number; moduleId?: number | null; phaseId?: number | null; title?: string; summary: string; status: string; progress: number }): Promise<ActionResult & { moduleId?: number }> {
-  const m = await me('employee', 'intern');
-  if (!m) return fail('Only team members can record work here.');
-  if (!Number.isInteger(input?.projectId)) return fail('Choose a project.');
-  const desk = await workerProjectDesk(input.projectId, m);
-  if (!desk?.ready) return fail('This project is not available to your team.');
-  const summary = str(input.summary);
-  if (!summary || summary.length > 400) return fail('Describe your work in up to 400 characters.');
-  if (!isModuleStatus(input.status) || !Number.isInteger(input.progress) || input.progress < 0 || input.progress > 100) return fail('Choose a valid status and progress from 0 to 100.');
-  const row = await moduleRow({ status: input.status, progress: input.progress }, false);
-  if (typeof row === 'string') return fail(row);
-  let moduleId: number;
-  let title: string;
-  if (input.moduleId != null) {
-    const module = desk.modules.find((task) => task.id === input.moduleId && !isPhase(task.name));
-    if (!module) return fail('Choose one of your own assigned tasks.');
-    title = module.name;
-    const { data, error } = await db().from('project_modules').update({ ...row, updated_at: new Date().toISOString() })
-      .eq('id', module.id).eq('project_id', desk.project.id).eq('owner_id', m.id).select('id');
-    if (error) return fail(modText(error));
-    if (!data?.length) return fail('This assignment changed. Refresh and try again.');
-    moduleId = module.id;
-  } else {
-    title = str(input.title);
-    if (!title || title.length > 80 || isPhase(title)) return fail('Give the task a name of up to 80 characters.');
-    const phase = desk.phases.find((p) => p.id === input.phaseId);
-    if (desk.phases.length && !phase) return fail('Choose the phase this work belongs to.');
-    if (input.phaseId != null && !phase) return fail('Phase not found.');
-    const { count, error: countError } = await db().from('project_modules').select('id', { head: true, count: 'exact' }).eq('project_id', desk.project.id);
-    if (countError) return fail(modText(countError));
-    if ((count ?? 0) >= 60) return fail('This project has reached its task limit.');
-    const details = phase ? `Phase ${phase.name.match(/\d+/)![0]}: ${summary}` : summary;
-    const { data, error } = await db().from('project_modules').insert({ ...row, name: title, details, project_id: desk.project.id, owner_id: m.id, created_by: m.id }).select('id').single();
-    if (error) return fail(modText(error));
-    moduleId = data.id;
-  }
-  const { error } = await db().from('project_notes').insert({ project_id: desk.project.id, author_id: m.id,
-    body: `Work update: ${title}\n${summary}\nStatus: ${row.status} · Progress: ${row.progress}%` });
-  await audit(m, 'project.work', `${desk.project.name}: recorded work on “${title}” (task ${moduleId})`);
-  const notified = await notifyProjectTask(m, desk.project, { name: title, status: String(row.status), progress: Number(row.progress) }, `recorded a work update: ${summary}`);
-  refresh();
-  if (error) return { ...fail('Task progress was saved, but the work note could not be recorded. Please add the note again.'), moduleId };
-  return { ...ok(notified ? 'Work recorded and lead notified' : 'Work recorded; lead notification could not be delivered.'), moduleId };
+  return ok(row.status === 'done' && mod.status !== 'done' ? `${mod.name} is done` : 'Module saved');
 }
 
 export async function deleteModule(id: number): Promise<ActionResult> {

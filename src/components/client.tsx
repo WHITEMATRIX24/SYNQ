@@ -2,7 +2,7 @@
 import { useActionState, useCallback, useId, useEffect, useLayoutEffect, useOptimistic, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { usePathname, useRouter } from 'next/navigation';
-import { addTask, changePassword, checkTeamProgressAlerts, deleteTask, markMessages, noteTask, punch, rateTask, reactTask, removeAvatar, sendMessage, sendTeamMessage, setAvatar, signIn, signOut, withdrawMessage } from '@/app/actions';
+import { addTask, changePassword, deleteTask, markMessages, noteTask, punch, rateTask, reactTask, removeAvatar, sendMessage, sendTeamMessage, setAvatar, signIn, signOut, withdrawMessage } from '@/app/actions';
 import { dur, fmtTime } from '@/lib/format';
 import type { ActionResult, Message, Task } from '@/lib/types';
 import { Avatar, Icon } from './views';
@@ -573,7 +573,7 @@ export function InboxCard({ items }: { items: Message[] }) {
             <div className="msg-inner">
               <div className="msg-top">
                 <span className={`chip${m.kind === 'todo' ? ' solid' : ''}`}>{m.kind === 'todo' ? 'To-do' : 'Note'}</span>
-                <span className="muted sm" suppressHydrationWarning>{m.from_name ?? 'Synq'} · {ago(m.created_at)}</span>
+                <span className="muted sm" suppressHydrationWarning>{m.from_name ?? 'CEO'} · {ago(m.created_at)}</span>
               </div>
               <p className="msg-body">{m.body}</p>
               <button type="button" className="btn sm light" disabled={pending && leaving.includes(m.id)} onClick={() => finish(m.id)}>
@@ -587,18 +587,15 @@ export function InboxCard({ items }: { items: Message[] }) {
   );
 }
 
-/** Project, attendance and manager notifications, refreshed while the app is visible. */
+/** Pop-up notifications for new CEO messages: shown on load and picked up every 30 s while the tab is visible. */
 export function Notifier({ initial }: { initial: Message[] }) {
   const router = useRouter();
   const [shown, setShown] = useState<(Message & { leaving?: boolean })[]>(initial);
   const known = useRef(new Set(initial.map((m) => m.id)));
   useEffect(() => {
-    let busy = false;
     const poll = async () => {
-      if (document.hidden || !navigator.onLine || busy) return;
-      busy = true;
+      if (document.hidden) return;
       try {
-        await checkTeamProgressAlerts();
         const res = await fetch('/api/inbox', { cache: 'no-store' });
         if (!res.ok) return;
         const fresh = (await res.json() as Message[]).filter((m) => !known.current.has(m.id));
@@ -607,9 +604,7 @@ export function Notifier({ initial }: { initial: Message[] }) {
         setShown((s) => [...fresh, ...s]);
         router.refresh(); // the dashboard card picks them up too
       } catch { /* offline: try again next tick */ }
-      finally { busy = false; }
     };
-    void poll();
     const t = setInterval(poll, 30000); // 30 s, and only while the tab is visible: easy on free-tier limits
     document.addEventListener('visibilitychange', poll);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', poll); };
@@ -627,7 +622,7 @@ export function Notifier({ initial }: { initial: Message[] }) {
         <div key={m.id} className={`notice${m.leaving ? ' leaving' : ''}`} role="status">
           <div className="notice-top">
             <span className="circle xs light"><Icon name="bell" size={14} /></span>
-            <b>{m.kind === 'todo' ? 'New to-do' : 'New note'} from {m.from_name ?? 'Synq'}</b>
+            <b>{m.kind === 'todo' ? 'New to-do' : 'New note'} from {m.from_name ?? 'your manager'}</b>
             <button type="button" className="icon-btn" onClick={() => dismiss(m.id)} aria-label="Dismiss"><Icon name="x" size={15} /></button>
           </div>
           <p>{m.body}</p>

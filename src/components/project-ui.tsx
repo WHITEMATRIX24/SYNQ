@@ -1,9 +1,7 @@
 'use client';
 // Staff editors for a project's modules and team, and the message box both staff and clients use.
 import { useState } from 'react';
-import Link from 'next/link';
-import { isPhase } from '@/lib/project-assignment';
-import { addModule, approveModule, assignProjectLead, deleteModule, postProjectNote, setProjectMember, updateModule } from '@/app/actions';
+import { addModule, approveModule, deleteModule, postProjectNote, setProjectMember, updateModule } from '@/app/actions';
 import type { ModuleView, MyModule, TeamMember } from '@/lib/data';
 import { MODULE_STATUSES, moduleLabel } from '@/lib/format';
 import type { ActionResult, ModuleStatus } from '@/lib/types';
@@ -15,21 +13,6 @@ import { Icon } from './views';
 
 const STATUS_CHOICES: Choice[] = MODULE_STATUSES.map((s) => ({ value: s, label: moduleLabel(s) }));
 const NOBODY: Choice = { value: '', label: 'Nobody yet', icon: 'user' };
-
-export function ProjectLeadEditor({ projectId, leads, people, disabled }: { projectId: number; leads: { id: string; name: string }[]; people: Choice[]; disabled: boolean }) {
-  const [pending, run] = useRun();
-  return (
-    <div className="stack-form">
-      {leads.length ? <ul className="proj-list">{leads.map((lead) => <li key={lead.id}>
-        <span className="proj-name"><b>{lead.name}</b><span>Team lead</span></span>
-        <button type="button" className="btn ghost sm" disabled={disabled || pending} onClick={() => run(() => assignProjectLead(projectId, lead.id, false))}>Remove</button>
-      </li>)}</ul> : <p className="empty sm">No team lead assigned. Assign a lead to plan the work and update progress for the client.</p>}
-      <Select label="Assign team lead" value="" placeholder="Assign a team lead…" disabled={disabled || pending} minWidth={220}
-        options={people.filter((p) => !leads.some((l) => l.id === p.value))}
-        onChange={(id) => run(() => assignProjectLead(projectId, id, true))} />
-    </div>
-  );
-}
 
 /** Write to the project's conversation: staff to the client, or a client to the team. */
 export function NoteForm({ projectId, placeholder }: { projectId: number; placeholder: string }) {
@@ -43,11 +26,11 @@ export function NoteForm({ projectId, placeholder }: { projectId: number; placeh
   );
 }
 
-type ModuleFields = { name: string; details: string; phase: string; ownerId: string; dueOn: string; status: ModuleStatus; progress: number };
+type ModuleFields = { name: string; details: string; ownerId: string; dueOn: string; status: ModuleStatus; progress: number };
 
 /** A module's fields. Adding asks for the name, details, who is in charge and the due date; editing adds status and progress. */
-function ModuleForm({ initial, people, phases, today, editing, submit, onCancel }: {
-  initial: ModuleFields; people: Choice[]; phases: Choice[]; today: string; editing: boolean; submit: (v: ModuleFields) => Promise<ActionResult>; onCancel?: () => void;
+function ModuleForm({ initial, people, today, editing, submit, onCancel }: {
+  initial: ModuleFields; people: Choice[]; today: string; editing: boolean; submit: (v: ModuleFields) => Promise<ActionResult>; onCancel?: () => void;
 }) {
   const [pending, run] = useRun();
   const [v, setV] = useState(initial);
@@ -55,19 +38,16 @@ function ModuleForm({ initial, people, phases, today, editing, submit, onCancel 
   return (
     <form className="stack-form mod-form" onSubmit={(e) => { e.preventDefault(); run(() => submit(v), (r) => { if (r.ok && !editing) setV(initial); }); }}>
       <div className="mod-form-row">
-        <label className="field"><span>Task</span>
+        <label className="field"><span>Module</span>
           <input value={v.name} onChange={(e) => set('name', e.target.value)} maxLength={80} required placeholder="e.g. Payments" autoFocus={editing} />
         </label>
-        <label className="field"><span>Assign to</span>
-          <Select label="Assign task to" value={v.ownerId} onChange={(x) => set('ownerId', x)} options={[NOBODY, ...people]} minWidth={180} />
+        <label className="field"><span>In charge</span>
+          <Select label="In charge" value={v.ownerId} onChange={(x) => set('ownerId', x)} options={[NOBODY, ...people]} minWidth={180} />
         </label>
         <label className="field"><span>Due <small className="muted">optional</small></span>
           <DateField label="Due" today={today} value={v.dueOn} clearable placeholder="No date" onChange={(x) => set('dueOn', x)} />
         </label>
       </div>
-      {phases.length > 0 && !isPhase(v.name) && <label className="field"><span>Phase</span>
-        <Select label="Task phase" value={v.phase} placeholder="Choose a phase" options={phases} onChange={(phase) => set('phase', phase)} />
-      </label>}
       {editing && (
         <div className="mod-form-row">
           <label className="field"><span>Status</span>
@@ -81,10 +61,10 @@ function ModuleForm({ initial, people, phases, today, editing, submit, onCancel 
         </div>
       )}
       <label className="field"><span>Details <small className="muted">optional, the client sees this</small></span>
-        <input value={v.details} onChange={(e) => set('details', e.target.value)} maxLength={v.phase ? 492 - v.phase.length : 500} placeholder="What it covers" />
+        <input value={v.details} onChange={(e) => set('details', e.target.value)} maxLength={500} placeholder="What it covers" />
       </label>
       <span className="row-gap">
-        <button className="btn dark sm" disabled={pending || !v.name.trim() || (phases.length > 0 && !isPhase(v.name) && !v.phase)}>{pending ? <Spinner /> : editing ? 'Save' : <><Icon name="plus" size={15} />Add task</>}</button>
+        <button className="btn dark sm" disabled={pending || !v.name.trim()}>{pending ? <Spinner /> : editing ? 'Save' : <><Icon name="plus" size={15} />Add module</>}</button>
         {onCancel && <button type="button" className="btn ghost sm" onClick={onCancel}>{editing ? 'Cancel' : 'Done'}</button>}
       </span>
     </form>
@@ -92,24 +72,22 @@ function ModuleForm({ initial, people, phases, today, editing, submit, onCancel 
 }
 
 const fields = (m?: ModuleView): ModuleFields =>
-  ({ name: m?.name ?? '', details: (m?.details ?? '').replace(/^Phase\s+\d+[.:]\s*/i, ''), phase: m?.details?.match(/^Phase\s+(\d+)[.:]\s*/i)?.[1] ?? '', ownerId: m?.owner?.id ?? '', dueOn: m?.due_on ?? '', status: m?.status ?? 'planned', progress: m?.progress ?? 0 });
-const payload = (v: ModuleFields) => ({ name: v.name, details: v.phase && !isPhase(v.name) ? `Phase ${v.phase}: ${v.details}` : v.details, ownerId: v.ownerId || null, dueOn: v.dueOn || null });
+  ({ name: m?.name ?? '', details: m?.details ?? '', ownerId: m?.owner?.id ?? '', dueOn: m?.due_on ?? '', status: m?.status ?? 'planned', progress: m?.progress ?? 0 });
+const payload = (v: ModuleFields) => ({ name: v.name, details: v.details, ownerId: v.ownerId || null, dueOn: v.dueOn || null });
 
-function EditableModule({ m, people, phases, today, disabled }: { m: ModuleView; people: Choice[]; phases: Choice[]; today: string; disabled: boolean }) {
+function EditableModule({ m, people, today, disabled }: { m: ModuleView; people: Choice[]; today: string; disabled: boolean }) {
   const [pending, run] = useRun();
   const [editing, setEditing] = useState(false);
   const [sure, setSure] = useState(false);
   if (editing) return (
     <li className="mod-row editing">
-      <ModuleForm initial={fields(m)} people={people} phases={phases} today={today} editing onCancel={() => setEditing(false)}
+      <ModuleForm initial={fields(m)} people={people} today={today} editing onCancel={() => setEditing(false)}
         submit={async (v) => { const r = await updateModule(m.id, { ...payload(v), status: v.status, progress: v.progress }); if (r.ok) setEditing(false); return r; }} />
     </li>
   );
   return (
     <ModuleInfo m={m} today={today} actions={!disabled && (
       <span className={`mod-actions${pending ? ' busy' : ''}`}>
-        {!isPhase(m.name) && <Select label={`Assign ${m.name} to`} value={m.owner?.id ?? ''} options={[NOBODY, ...people]} disabled={pending} minWidth={170}
-          onChange={(ownerId) => run(() => updateModule(m.id, { ownerId: ownerId || null }))} />}
         <Select label={`Status of ${m.name}`} value={m.status} minWidth={150} options={STATUS_CHOICES} disabled={pending}
           onChange={(x) => x !== m.status && run(() => updateModule(m.id, { status: x }))} />
         <button type="button" className="icon-btn" onClick={() => setEditing(true)} aria-label={`Edit ${m.name}`} title="Edit"><Icon name="edit" size={16} /></button>
@@ -126,14 +104,13 @@ function EditableModule({ m, people, phases, today, disabled }: { m: ModuleView;
 /** The project's modules with quick status changes, edit and remove, and a form to add more. */
 export function ModulesEditor({ projectId, modules, people, today, disabled }: { projectId: number; modules: ModuleView[]; people: Choice[]; today: string; disabled: boolean }) {
   const [adding, setAdding] = useState(modules.length === 0);
-  const phases = modules.filter((m) => isPhase(m.name)).map((m) => ({ value: m.name.match(/\d+/)![0], label: m.name }));
   return (
     <>
-      {modules.length ? <ol className="mod-list">{modules.map((m) => <EditableModule key={m.id} m={m} people={people} phases={phases} today={today} disabled={disabled} />)}</ol>
+      {modules.length ? <ol className="mod-list">{modules.map((m) => <EditableModule key={m.id} m={m} people={people} today={today} disabled={disabled} />)}</ol>
         : <p className="empty sm">No modules yet. Add the parts of the project (login, payments, admin panel…) and who is in charge of each. The client sees them on their portal.</p>}
       {!disabled && (adding
-        ? <ModuleForm initial={fields()} people={people} phases={phases} today={today} editing={false} submit={(v) => addModule(projectId, payload(v))} onCancel={modules.length ? () => setAdding(false) : undefined} />
-        : <button type="button" className="btn ghost sm" onClick={() => setAdding(true)}><Icon name="plus" size={15} />Add a task</button>)}
+        ? <ModuleForm initial={fields()} people={people} today={today} editing={false} submit={(v) => addModule(projectId, payload(v))} onCancel={modules.length ? () => setAdding(false) : undefined} />
+        : <button type="button" className="btn ghost sm" onClick={() => setAdding(true)}><Icon name="plus" size={15} />Add a module</button>)}
     </>
   );
 }
@@ -191,7 +168,6 @@ export function MyModules({ modules, today }: { modules: MyModule[]; today: stri
       {modules.length ? projects.map((p) => (
         <div key={p.id} className="plan-group">
           <span className="team-label">{p.name.toUpperCase()}</span>
-          <Link className="btn ghost sm" href={`/projects/${p.id}`}>Open project / record work</Link>
           <ol className="mod-list">{modules.filter((m) => m.project.id === p.id).map((m) => <MyModuleRow key={m.id} m={m} today={today} />)}</ol>
         </div>
       )) : <p className="empty sm">When a lead puts you in charge of a module, it shows up here to update.</p>}

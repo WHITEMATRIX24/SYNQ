@@ -2236,23 +2236,6 @@ html[data-splash='on'] .auth * { animation-play-state: paused; }
 
 /* a project card on the client's home: percent and stage, the bar, the stages, then who leads it and the latest delivery */
 .portal-card { gap: 16px; }
-.portal-work { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 14px; }
-.portal-work li { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
-.work-number { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 50%; font-weight: 600; }
-.portal-work .done .work-number { background: var(--accent); color: var(--bg); }
-.work-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.work-main .progress { margin-top: 3px; }
-.work-phase, .work-task { width: 100%; min-width: 0; }
-.work-phase > summary, .work-task-row { display: flex; align-items: flex-start; gap: 12px; }
-.work-phase > summary { cursor: pointer; list-style: none; border-radius: 8px; }
-.work-phase > summary::-webkit-details-marker { display: none; }
-.work-phase > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
-.work-expand { transition: transform .2s; }
-.work-phase[open] > summary .work-expand { transform: rotate(180deg); }
-.work-phase-body { margin: 14px 0 0 14px; padding: 0 0 0 16px; border-left: 1px solid var(--line); }
-.work-phase-body p { margin: 0 0 12px; font-size: var(--fs-sm); }
-.work-task > p { margin: 6px 0 0 42px; }
-.work-percent { display: flex; align-items: center; gap: 4px; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .portal-score { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .portal-score .chip { gap: 5px; margin-bottom: 6px; }
 .portal-foot { display: flex; flex-direction: column; gap: 10px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); }

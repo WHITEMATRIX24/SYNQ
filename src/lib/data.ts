@@ -1,9 +1,7 @@
 import 'server-only';
 import { cache } from 'react';
 import { adminClient } from './supabase';
-import { assignedProjectModules, isPhase, type WorkOwner } from './project-assignment';
-import { canRecordTeamWork } from './project-permissions';
-import { summarizeTeamProgress } from './team-progress';
+import { assignedProjectModules, type WorkOwner } from './project-assignment';
 import { BACKDATE, addDays, isLive, leaveShort, addedByHand, leaveOn, projectStages, sprintAfter, sprintBefore, sprintOf, workedMs } from './format';
 import type { Attendance, ClientAccount, Correction, DayKind, Deal, Division, Holiday, LeaveRequest, Message, Milestone, PlanBlock, Profile, Project, ProjectKind, ProjectModule, ProjectRequest, Sprint, SprintTarget, Task, Team, TouchKind } from './types';
 
@@ -591,64 +589,21 @@ export const projectDesk = cache((projectId: number, viewer: Profile) => ready(a
       .eq('project_id', projectId).order('id').range(a, b) as unknown as Res<LeadLink>),
     soft(() => all<{ client: { name: string; company: string; active: boolean } | null }>((a, b) => db().from('client_projects').select('client:clients(name, company, active)')
       .eq('project_id', projectId).order('id').range(a, b) as unknown as Res<{ client: { name: string; company: string; active: boolean } | null }>)),
-    all<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url' | 'team_id'>>((a, b) => db().from('profiles').select('id, name, role, avatar_url, team_id').eq('active', true).neq('role', 'superadmin')
-      .order('name').range(a, b) as unknown as Res<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url' | 'team_id'>>),
+    all<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url'>>((a, b) => db().from('profiles').select('id, name, role, avatar_url').eq('active', true).neq('role', 'superadmin')
+      .order('name').range(a, b) as unknown as Res<Pick<Profile, 'id' | 'name' | 'role' | 'avatar_url'>>),
   ]);
   const leads = leadRows.filter((l) => l.lead?.active).map((l) => l.lead!);
   const boss = viewer.role === 'admin' || viewer.role === 'superadmin';
   if (!project || (!boss && !leads.some((l) => l.id === viewer.id))) return null;
   const parts = await projectParts([projectId]);
-  const ownTeam = viewer.role === 'lead' ? await leadTeam(viewer.id) : null;
   return {
     project, leads, ready: parts.ready, ...partsOf(projectId, parts, leads, viewer.id),
     members: parts.members.filter((m) => m.person?.active).map((m) => ({ id: m.person!.id, role: m.role })),
     clients: (follows ?? []).flatMap((f) => (f.client?.active ? [`${f.client.name} (${f.client.company})`] : [])),
-    people: boss ? people : people.filter((u) => u.id === viewer.id || (ownTeam && u.team_id === ownTeam.id && ['employee', 'intern'].includes(u.role))),
+    people,
   };
 }));
 export type ProjectDesk = NonNullable<Awaited<ReturnType<typeof projectDesk>>>;
-
-/** Staff workspaces: members can report only on projects run by their current active team lead. */
-export const staffProjects = cache(async (viewer: Profile) => {
-  if (!viewer.active || !['lead', 'employee', 'intern'].includes(viewer.role)) return [];
-  const team = viewer.role === 'lead' ? null : viewer.team_id ? await teamById(viewer.team_id) : null;
-  const leadId = viewer.role === 'lead' ? viewer.id : team?.lead_id;
-  if (!leadId) return [];
-  const lead = await profileById(leadId);
-  if (!lead?.active || lead.role !== 'lead') return [];
-  type Row = { project: { id: number; name: string; archived: boolean } | null };
-  const rows = await all<Row>((a, b) => db().from('lead_projects').select('project:projects(id, name, archived)')
-    .eq('lead_id', leadId).order('id').range(a, b) as unknown as Res<Row>);
-  return rows.flatMap((r) => r.project && !r.project.archived && (viewer.role === 'lead' || canRecordTeamWork(viewer, team, [leadId])) ? [{ id: r.project.id, name: r.project.name }] : []);
-});
-
-export const workerProjectDesk = cache(async (projectId: number, viewer: Profile) => {
-  if (!['employee', 'intern'].includes(viewer.role)) return null;
-  const project = (await staffProjects(viewer)).find((p) => p.id === projectId);
-  if (!project) return null;
-  const parts = await projectParts([projectId]);
-  const view = partsOf(projectId, parts, [], viewer.id);
-  return { project, ready: parts.ready, modules: view.modules.filter((m) => m.owner?.id === viewer.id),
-    phases: view.modules.filter((m) => /^Phase\s+\d+\s*[-–:]/i.test(m.name)).map((m) => ({ id: m.id, name: m.name })),
-    notes: view.notes.filter((n) => n.mine && n.body.startsWith('Work update:')) };
-});
-
-/** The lead's view uses the same saved tasks as member workspaces and client progress. */
-export const leadProjectProgress = cache(async (viewer: Profile, today: string, projectId?: number) => {
-  if (!viewer.active || viewer.role !== 'lead') return null;
-  const [projects, team] = await Promise.all([staffProjects(viewer), leadTeam(viewer.id)]);
-  const selected = projectId == null ? projects : projects.filter((p) => p.id === projectId);
-  const members = team ? await teamMembers(team.id) : [];
-  const parts = await projectParts(selected.map((p) => p.id));
-  const memberIds = new Set(members.map((m) => m.id));
-  const tasks = parts.modules.filter((m) => !isPhase(m.name) && m.owner?.active && memberIds.has(m.owner.id)).map((m) => ({
-    id: m.id, projectId: m.project_id, projectName: selected.find((p) => p.id === m.project_id)!.name,
-    name: m.name, ownerId: m.owner!.id, ownerName: m.owner!.name, status: m.status, progress: m.progress, due_on: m.due_on, updated_at: m.updated_at,
-  }));
-  return { ready: parts.ready, ...summarizeTeamProgress(tasks, today), tasks,
-    members: members.map((m) => ({ id: m.id, name: m.name, ...summarizeTeamProgress(tasks.filter((t) => t.ownerId === m.id), today) })) };
-});
-export type LeadProjectProgress = NonNullable<Awaited<ReturnType<typeof leadProjectProgress>>>;
 
 /* ---------------- client portal ---------------- */
 // Until migration 20261213000000_client_portal.sql runs there are no client tables: nobody is a client, and the Clients tab

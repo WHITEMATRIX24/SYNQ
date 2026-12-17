@@ -32,37 +32,7 @@ The company's incentive claim form, built in. Every month has three sprints: **S
 
 ### Client portal
 
-Client project cards show numbered work steps, the assigned team leads, completed-step counts and work progress. Modules form the detailed work plan: overall progress is their average percentage. Before modules exist, the portal uses the project's sprint targets as steps and counts completed targets, counting carried targets once. Delivery stages remain a separate timeline. Open a project to see every step; cards preview the first five. No work is invented for projects without a plan.
-
-For phase-based plans, name phase modules `Phase 0 - Discovery`, `Phase 1 - Prototype`, and so on. Begin a task's details with `Phase 1:` to associate it with that phase. The portal initially shows only phases; click a phase to expand its tasks and their progress. Phase progress averages its child tasks, and overall progress averages phases without counting tasks twice. A phase without tasks retains its own manually updated progress. Tasks without a matching phase remain visible. The staff project page continues to let leads edit each phase and task.
-
-The client portal shows project tasks assigned to active employees/interns in the project lead's team. Lead personal assignments, unassigned tasks and work owned by other teams stay on the staff page. Each expanded phase has one collective team task list and combined progress, without individual assignment cards or owner labels. Unassigned phase containers remain visible but do not contribute saved progress from unrelated work. Assign a team member using the staff module editor to publish a task to the client view. The project page refreshes every 30 seconds while visible and online, pausing while the user edits a field. Sprint plans and deliveries are limited to the currently assigned project leads.
-
-### Team assignments and work reporting
-
-Staff sign in with their existing Team account. Leads open **My team → Team projects → project** to create tasks, select a phase, choose an assignee from their active team and set a due date. The assignee dropdown on an existing task changes who is responsible. The CEO and super admin retain management access.
-
-Employees and interns open **Today → Team projects → project**. They see their own assigned tasks, including completed work, and can update status/progress or use **Record work** to add a dated work update. They may also record other work they did: choose its phase, enter the task name and result, and set status/progress. Such tasks are always assigned to the reporting member; they cannot assign or update someone else's work. The lead sees these reports in the project's team updates and client messages, and the client sees collective team tasks and progress. Removed/inactive team members and unrelated teams cannot use this workspace. Archived projects cannot be changed. No database migration is required for this workflow.
-
-Leads receive persisted in-app notifications when members record work, change task status/progress, or punch in/out. Assignment/reassignment also notifies the new assignee. Unchanged task saves do not send another progress notification. A daily progress digest highlights not-started, testing, on-hold and overdue tasks while the lead is using the app. These notifications use the existing inbox and can be dismissed normally; this is not an email or background push service.
-
-**My team → Team project progress** and the lead's project page show task totals, status counts, deadlines, last task updates and each member's progress. Progress is based on reported task updates; attendance is shown separately. Staff and client workspaces read the same saved project modules and refresh every 30 seconds while visible. The client percentage follows its phase roll-up, while the lead's task summary averages assigned tasks.
-
-Backend verification commands:
-
-```bash
-node --env-file=.env.local scripts/check-backend.mjs
-node scripts/check-team-progress.mts
-node scripts/check-project-permissions.mts
-node scripts/check-project-assignment.mts
-node scripts/check-project-work.mts
-```
-
-With the local app running, `node --env-file=.env.local scripts/check-project-flow.mjs` verifies the live role-specific workspaces, assignments, notifications, daily digest, member work updates, attendance events and client progress. It creates isolated temporary accounts/project and removes them in its cleanup step; it does not change existing account credentials.
-
-The CEO and super admin can assign team leads from the staff project page (`/projects/[id]`). Assigned leads add modules with an owner and due date, update status and progress, and set sprint targets. These updates appear in the client portal when it refreshes. Clients can sign off modules in Testing.
-
-The CEO and the super admin add client accounts on **Clients** (`/clients`): contact person, company, username and password, and the projects the client follows. Clients sign in from the sign-in page with the **Team · Intern · Client** switch at the top (`/login/client`), and each door admits only its own people. What a client sees comes from the leads' sprint targets: a stage is reached on the day its first target was ticked off, and the delivery-stage percentage counts the stages reached. Requests a client sends wait on the Clients tab (the tab shows how many) until someone accepts one, as a new project or an existing one, or declines it with a note; the client sees the answer and can withdraw a request while it waits. Every change is in the activity log.
+The CEO and the super admin add client accounts on **Clients** (`/clients`): contact person, company, username and password, and the projects the client follows. Clients sign in from the sign-in page with the **Team · Intern · Client** switch at the top (`/login/client`), and each door admits only its own people. What a client sees comes from the leads' sprint targets: a stage is reached on the day its first target was ticked off, and percent complete counts the stages reached. Requests a client sends wait on the Clients tab (the tab shows how many) until someone accepts one, as a new project or an existing one, or declines it with a note; the client sees the answer and can withdraw a request while it waits. Every change is in the activity log.
 
 Punch times are stamped by the database (`now()`) inside the `punch()` function. Nobody can type or edit a time.
 "Today" is the company day in **Asia/Kolkata** — change `company_tz()` in the migration if you need another zone.
