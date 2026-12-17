@@ -648,20 +648,38 @@ export function GlassLight() {
   useEffect(() => {
     if (!matchMedia('(hover: hover) and (pointer: fine)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let raf = 0, x = 0, y = 0, el: HTMLElement | null = null;
+    // Keep pointer coordinates outside React-owned attributes. A pointer can move
+    // while a streamed page is still waiting to hydrate.
+    const sheetElement = document.createElement('style');
+    document.head.appendChild(sheetElement);
+    const sheet = sheetElement.sheet;
+    let previous: HTMLElement | null = null;
     const move = (e: PointerEvent) => {
       el = (e.target as Element | null)?.closest?.('.card, .side, .auth-card') as HTMLElement | null;
       x = e.clientX; y = e.clientY;
       if (raf || !el) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        if (!el) return;
+        if (!el || !sheet) return;
         const r = el.getBoundingClientRect();
-        el.style.setProperty('--mx', `${x - r.left}px`);
-        el.style.setProperty('--my', `${y - r.top}px`);
+        if (previous !== el) {
+          const parts: string[] = [];
+          let node: Element | null = el;
+          while (node && node !== document.body && node.parentElement) {
+            parts.unshift(`:nth-child(${Array.prototype.indexOf.call(node.parentElement.children, node) + 1})`);
+            node = node.parentElement;
+          }
+          if (sheet.cssRules.length) sheet.deleteRule(0);
+          sheet.insertRule(`body > ${parts.join(' > ')} {}`, 0);
+          previous = el;
+        }
+        const rule = sheet.cssRules[0] as CSSStyleRule;
+        rule.style.setProperty('--mx', `${x - r.left}px`);
+        rule.style.setProperty('--my', `${y - r.top}px`);
       });
     };
     document.addEventListener('pointermove', move, { passive: true });
-    return () => { document.removeEventListener('pointermove', move); cancelAnimationFrame(raf); };
+    return () => { document.removeEventListener('pointermove', move); cancelAnimationFrame(raf); sheetElement.remove(); };
   }, []);
   return null;
 }

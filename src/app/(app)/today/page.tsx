@@ -1,8 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
-import { currentAttendance, followUps, lastMissed, myModules, openMessages, personHistory, pipeline, profileById, staffProjects, teamById } from '@/lib/data';
-import { ProjectWorkspaces } from '@/components/project-workspace';
+import { currentAttendance, followUps, lastMissed, myModules, openMessages, personHistory, pipeline, profileById, teamById } from '@/lib/data';
 import { isBd, dur, fmtDateCaps, fmtDateShort, fmtTime, firstName, greeting, leaveLabel, workedMs } from '@/lib/format';
 import { InboxCard, PunchButton, TaskBoard } from '@/components/client';
 import { FollowUps, MyDeals, PipelineGlance } from '@/components/biz';
@@ -17,9 +16,9 @@ export default async function TodayPage() {
   // one round trip: the team's lead loads right after the team, and a missed punch-out comes from the month's history
   const team$ = me.team_id ? teamById(me.team_id) : Promise.resolve(null);
   const bd = isBd(me);
-  const [cur, hist, team, inbox, lead, mods, pipe, due, projects] = await Promise.all([
+  const [cur, hist, team, inbox, lead, mods, pipe, due] = await Promise.all([
     currentAttendance(me.id, today), personHistory(me.id, today, 30), team$, openMessages(me.id), team$.then((t) => (t?.lead_id ? profileById(t.lead_id) : null)),
-    myModules(me.id), bd ? pipeline(today) : null, bd ? followUps([me.id], today) : [], staffProjects(me),
+    myModules(me.id), bd ? pipeline(today) : null, bd ? followUps([me.id], today) : [],
   ]);
   const missed = lastMissed(hist!.days.flatMap((d) => d.attendance ?? []), today, cur?.id);
   const day = hist!.days.find((d) => d.date === today);
@@ -72,7 +71,6 @@ export default async function TodayPage() {
 
       {bd && pipe && <div className="grid-msg"><FollowUps deals={due} today={today} title="Your follow-ups" /><MyDeals deals={pipe.deals.filter((d) => d.owner_id === me.id && d.stage !== 'won' && d.stage !== 'lost')} /></div>}
       {(mods.length > 0 || (!bd && me.division === 'tech')) && <MyModules modules={mods} today={today} />}
-      <ProjectWorkspaces projects={projects} />
       <div className="grid-duo">
         <DayChecklist items={[
           { label: 'Punch in', done: !!cur, hint: cur ? `at ${fmtTime(cur.punch_in, tz)}` : 'Tap the button when you start' },

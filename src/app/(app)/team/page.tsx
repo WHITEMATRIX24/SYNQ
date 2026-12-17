@@ -1,14 +1,11 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getClock, requireRole } from '@/lib/session';
-import { dayBlocks, followUps, myModules, pipeline, approvedLeave, attendanceFor, currentAttendance, holidaysIn, leadProjectProgress, leadTeam, missedPunchOut, openMessages, pendingFor, staffProjects, tasksFor, teamMembers, wfhDaysIn } from '@/lib/data';
+import { dayBlocks, followUps, myModules, pipeline, approvedLeave, attendanceFor, currentAttendance, holidaysIn, leadTeam, missedPunchOut, openMessages, pendingFor, tasksFor, teamMembers, wfhDaysIn } from '@/lib/data';
 import { isBd, isTechLead, addDays, attLine, avgRating, fmtDateShort, isDate, leaveLabel, leaveOn, plural, workedMs } from '@/lib/format';
 import { InboxCard, MessageComposer, RateQueue, TaskBoard } from '@/components/client';
 import { FollowUps, PipelineGlance } from '@/components/biz';
 import { MyModules } from '@/components/project-ui';
-import { ProjectWorkspaces } from '@/components/project-workspace';
-import { TeamProjectProgress } from '@/components/team-progress';
-import { WorkDataRefresh } from '@/components/client-portal-ui';
 import { TodayPlan } from '@/components/planner-ui';
 import { Avatar, DayChecklist, DivisionBadge, Icon, PageHead, RoleChip, RoleGuide, Stars, Timeline, dayLabel, rating } from '@/components/views';
 
@@ -16,7 +13,6 @@ export const metadata: Metadata = { title: 'My team' };
 
 export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
   const me = await requireRole('lead');
-  const projects = await staffProjects(me);
   const { today, tz } = await getClock();
   const q = (await searchParams).date;
   const date = isDate(q) && q <= today ? q : today;
@@ -28,7 +24,7 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
   // Two weeks of the team's tasks feed the rating queue; the last 7 days feed the weekly summary.
   const bd = isBd(me);
-  const [mods, pipe, due, plan, progress] = await Promise.all([myModules(me.id), bd ? pipeline(today) : null, bd ? followUps(ids, today) : [], isTechLead(me) ? dayBlocks(me.id, today) : null, leadProjectProgress(me, today)]);
+  const [mods, pipe, due, plan] = await Promise.all([myModules(me.id), bd ? pipeline(today) : null, bd ? followUps(ids, today) : [], isTechLead(me) ? dayBlocks(me.id, today) : null]);
   const [tasks, att, missed, recent, att7, leave, company, pending] = await Promise.all([
     tasksFor(ids, date, date), attendanceFor(ids, date, date), missedPunchOut(me.id, today, cur?.id),
     memberIds.length ? tasksFor(memberIds, addDays(today, -13), today) : [], memberIds.length ? attendanceFor(memberIds, week[0], today) : [],
@@ -56,7 +52,6 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
 
   return (
     <>
-      <WorkDataRefresh />
       <PageHead title={team?.name ?? 'My team'} date={date} today={today} basePath="/team"
         right={<span className="head-chips"><RoleChip role={me.role} division={me.division} />{team && <><DivisionBadge d={team.division} long /><span className="chip solid">{plural(members.length, 'member')}</span>{pending > 0 && <a className="chip accent" href="/leave#approvals">{plural(pending, 'request')} to approve</a>}{queue.length > 0 && <a className="chip" href="#to-rate">{plural(queue.length, 'task')} to rate</a>}<a className="chip" href={`/api/export?from=${addDays(today, -29)}`} download><Icon name="download" size={14} />Team CSV</a></>}</span>} />
       {missed && <Link className="banner link" href={`/leave?fix=${missed}#fix`}><Icon name="clock" size={16} />You did not punch out on {fmtDateShort(missed)}. Ask for a correction<Icon name="arrow" size={16} /></Link>}
@@ -66,8 +61,6 @@ export default async function TeamPage({ searchParams }: PageProps<'/team'>) {
       {/* a BD lead watches the team's deals; anyone in charge of modules updates them here */}
       {bd && pipe && <><PipelineGlance stats={pipe.stats} link /><FollowUps deals={due} today={today} title="Team follow-ups" showOwner /></>}
       {mods.length > 0 && <MyModules modules={mods} today={today} />}
-      <ProjectWorkspaces projects={projects} />
-      <TeamProjectProgress progress={progress} today={today} tz={tz} />
       {!team ? (
         <section className="card empty-card">
           <h2>No team assigned yet</h2>
